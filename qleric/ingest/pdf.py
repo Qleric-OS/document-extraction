@@ -10,14 +10,16 @@ from .ocr import _ocr_page, _tesseract_version
 from .provenance import Provenance
 from .scripts import _scripts_of, _units
 from .types import Document, Page, Table
+from qleric.tables.segments import find_word_tables
 
 
 def _tables_from_pdf_page(page, number: int) -> list[Table]:
     try:
-        # Lines-strategy detection needs vector rulings; pages without any
-        # drawings can't yield tables. Filters ~3/4 of ingest cost on text docs.
+        # Lines-strategy needs vector rulings; drawing-less pages go straight
+        # to whitespace segmentation, and ruled pages with no grid hits fall
+        # through to it. Ruled tables win: never double-count.
         if not page.get_drawings():
-            return []
+            return _word_tables_from_page(page, number)
         finder = page.find_tables()
     except Exception:
         return []
@@ -46,7 +48,21 @@ def _tables_from_pdf_page(page, number: int) -> list[Table]:
                              cells=rects[1:] if rects and len(rects) > len(data[1:]) else rects))
     except Exception:
         pass
-    return out
+    if out:
+        return out  # ruled tables win; whitespace never double-counts
+    return _word_tables_from_page(page, number)
+
+
+def _word_tables_from_page(page, number: int) -> list[Table]:
+    """Whitespace tables on drawing-less pages: header-anchored word blocks."""
+    try:
+        words = page.get_text("words")
+    except Exception:
+        return []
+    try:
+        return find_word_tables(words, number, page.rect.height)
+    except Exception:
+        return []
 
 
 def parse_pdf(data: bytes, ocr_lang: str = "eng") -> Document:

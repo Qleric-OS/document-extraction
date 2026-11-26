@@ -109,11 +109,14 @@ def gen(shape: str, seed_i: int) -> dict:
         header_lines(page, vendor, inv)
         heads = HDR_VARS[seed_i % 3]
         rows = item_rows(3, fmt)
+        xs = [72, 340, 405, 475, 560]
         y = 150
-        page.insert_text((72, y), "  ".join(heads), fontsize=10)
+        for i, h in enumerate(heads):
+            page.insert_text((xs[i] + 4, y + 14), h, fontsize=10)
         for r in rows:
-            y += 16
-            page.insert_text((72, y), "   ".join(r), fontsize=10)
+            y += 18
+            for i, c in enumerate(r):
+                page.insert_text((xs[i] + 4, y + 14), c, fontsize=10)
         tables_truth.append({"page": 1, "headers": heads, "rows": rows,
                              "is_item": True, "footer_rows": [], "ruled": False})
         exp = [list(r) for r in rows]

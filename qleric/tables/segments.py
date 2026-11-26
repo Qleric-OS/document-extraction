@@ -1,0 +1,121 @@
+"""Whitespace table segmentation from word positions. Pure: no fitz import.
+
+Takes (x0, y0, x1, y1, text, ...) word tuples, returns Table objects with
+headers/rows and no cell rects (bboxes unavailable without rulings).
+Columns tile the row width at header-group midpoints, so wide body text
+still assigns. A block opens at a header-quality row (2+ gap-separated
+groups) and takes following rows landing in 2+ columns; a wide y-gap
+splits stacked tables. Single-column rows are dropped (wraps/bridges;
+wrapped descriptions truncate -- filed follow-up). Top/bottom 5% bands
+never join. Empty rows are skipped, never ending a block."""
+from __future__ import annotations
+
+from statistics import median
+
+from ..ingest.types import Table
+
+_Y_GAP = 3.0  # new visual row past this baseline gap (mirrors columns._lines)
+_X_GAP = 12.0  # new column past this horizontal gap (inter-word gaps stay < font size)
+_BAND = 0.05  # page top/bottom fraction excluded as furniture (mirrors columns._BAND)
+_GAP_FLOOR = 26.0  # gap-split floor before pitch history exists
+_GAP_MULT = 1.8  # split past this multiple of the running median pitch
+
+
+def _word_rows(words: list[tuple]) -> list[list[tuple]]:
+    """Group words into visual rows by baseline gap; words x-sorted per row."""
+    rows, cur, cy = [], [], None
+    for wd in sorted(words, key=lambda wd: (wd[1], wd[0])):
+        if cy is None or wd[1] - cy > _Y_GAP:
+            if cur:
+                rows.append(sorted(cur, key=lambda w: w[0]))
+            cur, cy = [wd], wd[1]
+        else:
+            cur.append(wd)
+    if cur:
+        rows.append(sorted(cur, key=lambda w: w[0]))
+    return rows
+
+
+def _xgroups(row: list[tuple]) -> list[list[tuple]]:
+    """Split a row into gap-separated word groups."""
+    groups, cur, px = [], [], None
+    for wd in row:
+        if px is None or wd[0] - px > _X_GAP:
+            if cur:
+                groups.append(cur)
+            cur = [wd]
+        else:
+            cur.append(wd)
+        px = wd[2]
+    if cur:
+        groups.append(cur)
+    return groups
+
+
+def _tile(groups: list[list[tuple]]) -> list[tuple[float, float]]:
+    """Partition the row width at group midpoints: every word lands somewhere."""
+    mids = [(groups[i][-1][2] + groups[i + 1][0][0]) / 2 for i in range(len(groups) - 1)]
+    bounds = [0.0] + mids + [float("inf")]
+    return list(zip(bounds, bounds[1:]))
+
+
+def _assign(words: list[tuple], cols: list[tuple[float, float]]) -> list[str]:
+    """Place each word in its column by x-center overlap; join per column."""
+    cells = [[] for _ in cols]
+    for wd in words:
+        cx = (wd[0] + wd[2]) / 2
+        for i, (x0, x1) in enumerate(cols):
+            if x0 - 2.0 <= cx <= x1 + 2.0:
+                cells[i].append(wd[4])
+                break
+    return [" ".join(c) for c in cells]
+
+
+def find_word_tables(words: list[tuple], page_number: int, page_height: float) -> list[Table]:
+    """Segment whitespace tables: header-anchored blocks from word positions."""
+    lo, hi = _BAND * page_height, (1.0 - _BAND) * page_height
+    tables: list[Table] = []
+    cols: list[tuple[float, float]] | None = None
+    head: list[str] = []
+    body: list[list[str]] = []
+    pitches: list[float] = []
+    last_y: float | None = None
+
+    def close() -> None:
+        if cols is not None and body:
+            tables.append(Table(page_number=page_number, headers=head, rows=body))
+
+    def pitch_limit() -> float:
+        if len(pitches) < 2:
+            return _GAP_FLOOR
+        return max(_GAP_FLOOR, _GAP_MULT * median(pitches))
+
+    for row in _word_rows(words):
+        if not row:
+            continue  # empty line: skip, never ends
+        y = row[0][1]
+        if y < lo or y > hi:
+            continue  # bands: skip, never end
+        groups = _xgroups(row)
+        if cols is None:
+            if len(groups) >= 2:
+                cols = _tile(groups)
+                head = [" ".join(wd[4] for wd in g) for g in groups]
+                body, pitches, last_y = [], [], y
+            continue
+        gap = y - last_y if last_y is not None else 0.0
+        if gap > pitch_limit() and len(groups) >= 2:
+            close()  # stacked table: split, row re-opens below
+            cols = _tile(groups)
+            head = [" ".join(wd[4] for wd in g) for g in groups]
+            body, pitches, last_y = [], [], y
+            continue
+        cells = _assign(row, cols)
+        if sum(1 for c in cells if c) == 1:
+            continue  # wrap/bridge line: drop (wrapped descriptions truncate; filed)
+        if last_y is not None:
+            pitches.append(y - last_y)
+        last_y = y
+        body.append(cells)
+    close()
+    return tables
