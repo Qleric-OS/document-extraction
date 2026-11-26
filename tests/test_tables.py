@@ -147,6 +147,28 @@ class TestTableItems(unittest.TestCase):
         doc = doc_with(Table(page_number=1, headers=["Qty Price", "Notes"],
                              rows=[["2", "n"]], cells=[[0, 1]]))
         self.assertEqual(_table_items(doc, {"name": "x", "columns": ["qty", "price"]}), [])
+    def test_footer_row_skipped(self):
+        doc = doc_with(Table(page_number=1, headers=["Description", "Qty", "Unit Price", "Amount"],
+                             rows=[["Widget A", "2", "$100", "$200"],
+                                     ["Subtotal", "", "", "$200"],
+                                     ["Tax (8%)", "", "", "$16"],
+                                     ["Total Due", "", "", "$216"]],
+                             cells=[[0, 1, 2, 3]] * 4))
+        items = _table_items(doc, {"name": "x", "columns": ["description", "qty", "price", "amount"]})
+        self.assertEqual([i["description"] for i in items], ["Widget A"])
+
+    def test_full_row_with_total_name_kept(self):
+        # A real item that happens to be named Total*: full row survives.
+        doc = doc_with(Table(page_number=1, headers=["Description", "Qty", "Unit Price", "Amount"],
+                             rows=[["Total Body Plan", "1", "$5", "$5"]], cells=[[0, 1, 2, 3]]))
+        (item,) = _table_items(doc, {"name": "x", "columns": ["description", "qty", "price", "amount"]})
+        self.assertEqual(item["description"], "Total Body Plan")
+
+    def test_sparse_nonfooter_row_kept(self):
+        doc = doc_with(Table(page_number=1, headers=["Description", "Qty", "Unit Price", "Amount"],
+                             rows=[["Gift note", "", "", ""]], cells=[[0, 1, 2, 3]]))
+        (item,) = _table_items(doc, {"name": "x", "columns": ["description", "qty", "price", "amount"]})
+        self.assertEqual(item["description"], "Gift note")
 
 
 if __name__ == "__main__":

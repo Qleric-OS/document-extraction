@@ -5,7 +5,11 @@ Branch 6 query-time half (moved verbatim from core). Parse-time structure
 """
 from __future__ import annotations
 
+import re as _re
+
 from ..ingest.types import Document
+
+_FOOTER_RE = _re.compile(r"(?i)\b(subtotals?|totals?|balance|tax|vat|amount due|grand total)\b")
 
 
 def _table_items(doc: Document, f: dict) -> list[dict]:
@@ -29,6 +33,9 @@ def _table_items(doc: Document, f: dict) -> list[dict]:
                     item[c] = row[i].strip()
             if not any(item.values()):
                 continue
+            vals = [v for v in item.values() if v]
+            if len(vals) <= 2 and any(_FOOTER_RE.search(v) for v in vals):
+                continue  # summary/footer row, not an item
             verbatim = " ".join(v for v in item.values() if v)
             boxes = [cells[i] for c in cols if (i := idx[c]) is not None and i < len(cells)]
             items.append({**item, "verbatim": verbatim, "bboxes": boxes,
