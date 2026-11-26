@@ -1,0 +1,33 @@
+"""Table dispatcher: header match -> rows as items with cell bboxes.
+
+Branch 6 query-time half (moved verbatim from core). Parse-time structure
+(Table detection) stays in ingest; packs own their column keys.
+"""
+from __future__ import annotations
+
+from ..ingest.types import Document
+
+
+def _table_items(doc: Document, f: dict) -> list[dict]:
+    """Row-grounded line items: header match -> rows as items with cell bboxes."""
+    cols = [c.lower() for c in f.get("columns", [])]
+    items: list[dict] = []
+    for t in doc.tables:
+        heads = [h.lower() for h in t.headers]
+        if not heads or sum(any(c in h for h in heads) for c in cols) < 2:
+            continue  # not an item table: need 2+ column hits
+        idx = {c: next((i for i, h in enumerate(heads) if c in h), None) for c in cols}
+        for ri, row in enumerate(t.rows):
+            cells = t.cells[ri] if ri < len(t.cells) else []
+            item = {}
+            for c in cols:
+                i = idx[c]
+                if i is not None and i < len(row):
+                    item[c] = row[i].strip()
+            if not any(item.values()):
+                continue
+            verbatim = " ".join(v for v in item.values() if v)
+            boxes = [cells[i] for c in cols if (i := idx[c]) is not None and i < len(cells)]
+            items.append({**item, "verbatim": verbatim, "bboxes": boxes,
+                          "page_number": t.page_number})
+    return items

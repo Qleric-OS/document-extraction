@@ -1,0 +1,129 @@
+"""Table dispatcher pins: header match -> rows as items. No PDFs, no key, no LLM.
+
+Pins the verbatim move (core -> qleric.tables): identical behavior through
+synthetic Table/Document objects, plus the stdlib-only import gate.
+
+Run: python -m unittest tests.test_tables -v
+"""
+from __future__ import annotations
+
+import sys
+import unittest
+
+import qleric.core as core
+import qleric.tables as T
+from qleric.ingest.types import Document, Page, Table
+from qleric.tables import _table_items
+
+
+def doc_with(*tables: Table) -> Document:
+    return Document(format="pdf", pages=[Page(number=1, text="body")], tables=list(tables))
+
+
+FIELD = {"name": "line_items", "columns": ["description", "qty", "price"]}
+
+
+class TestTableItems(unittest.TestCase):
+    def test_rows_become_items(self):
+        doc = doc_with(Table(page_number=2, headers=["Description", "Qty", "Price"],
+                             rows=[["Widgets", "3", "$9.00"]],
+                             cells=[[[0, 0, 1, 1], [1, 0, 2, 1], [2, 0, 3, 1]]]))
+        (item,) = _table_items(doc, FIELD)
+        self.assertEqual(item["description"], "Widgets")
+        self.assertEqual(item["qty"], "3")
+        self.assertEqual(item["price"], "$9.00")
+        self.assertEqual(item["verbatim"], "Widgets 3 $9.00")
+        self.assertEqual(item["bboxes"], [[0, 0, 1, 1], [1, 0, 2, 1], [2, 0, 3, 1]])
+        self.assertEqual(item["page_number"], 2)
+
+    def test_bboxes_follow_column_order(self):
+        doc = doc_with(Table(page_number=1, headers=["Description", "Qty", "Price"],
+                             rows=[["W", "3", "$9"]],
+                             cells=[["d", "q", "p"]]))
+        (item,) = _table_items(doc, FIELD)
+        self.assertEqual(item["bboxes"], ["d", "q", "p"])
+
+    def test_needs_two_column_hits(self):
+        doc = doc_with(Table(page_number=1, headers=["Description", "Notes"],
+                             rows=[["W", "x"]], cells=[[0, 1]]))
+        self.assertEqual(_table_items(doc, FIELD), [])
+
+    def test_empty_headers_skipped(self):
+        doc = doc_with(Table(page_number=1, headers=[],
+                             rows=[["W", "3"]], cells=[[0, 1]]))
+        self.assertEqual(_table_items(doc, FIELD), [])
+
+    def test_header_substring_and_case(self):
+        doc = doc_with(Table(page_number=1, headers=["ITEM DESCRIPTION", "QTY.", "Unit Price"],
+                             rows=[["W", "3", "$9"]], cells=[[0, 1, 2]]))
+        (item,) = _table_items(doc, FIELD)
+        self.assertEqual((item["description"], item["qty"], item["price"]), ("W", "3", "$9"))
+
+    def test_unmapped_column_dropped(self):
+        doc = doc_with(Table(page_number=1, headers=["Description", "Qty", "Notes"],
+                             rows=[["W", "3", "n"]], cells=[[0, 1, 2]]))
+        (item,) = _table_items(doc, FIELD)
+        self.assertNotIn("price", item)
+        self.assertEqual(item["verbatim"], "W 3")
+
+    def test_short_row_and_missing_cells(self):
+        doc = doc_with(Table(page_number=1, headers=["Description", "Qty", "Price"],
+                             rows=[["W"]], cells=[]))
+        (item,) = _table_items(doc, FIELD)
+        self.assertEqual(item["description"], "W")
+        self.assertNotIn("qty", item)
+        self.assertEqual(item["bboxes"], [])
+
+    def test_all_empty_row_skipped(self):
+        doc = doc_with(Table(page_number=1, headers=["Description", "Qty", "Price"],
+                             rows=[["  ", "", "  "]], cells=[[0, 1, 2]]))
+        self.assertEqual(_table_items(doc, FIELD), [])
+    def test_substring_header_maps(self):
+        # "total" is a substring of "Subtotal": maps today. Candidate for a
+        # future red pair (subtotal is not the line total); do not "fix"
+        # without a filed miss.
+        doc = doc_with(Table(page_number=1, headers=["Description", "Qty", "Subtotal"],
+                             rows=[["W", "3", "$9"]], cells=[[0, 1, 2]]))
+        (item,) = _table_items(doc, {"name": "x", "columns": ["description", "qty", "total"]})
+        self.assertEqual(item["total"], "$9")
+
+    def test_no_columns_no_items(self):
+        doc = doc_with(Table(page_number=1, headers=["Description", "Qty"],
+                             rows=[["W", "3"]], cells=[[0, 1]]))
+        self.assertEqual(_table_items(doc, {"name": "x"}), [])
+
+    def test_cells_stripped(self):
+        doc = doc_with(Table(page_number=1, headers=["Description", "Qty", "Price"],
+                             rows=[["  W  ", "3", "$9"]], cells=[[0, 1, 2]]))
+        (item,) = _table_items(doc, FIELD)
+        self.assertEqual(item["description"], "W")
+
+    def test_multiple_tables_carry_page(self):
+        doc = doc_with(
+            Table(page_number=1, headers=["Description", "Qty", "Notes"],
+                  rows=[["A", "1", "n"]], cells=[[0, 1, 2]]),
+            Table(page_number=4, headers=["Description", "Qty", "Price"],
+                  rows=[["B", "2", "$5"]], cells=[[3, 4, 5]]),
+        )
+        items = _table_items(doc, FIELD)
+        self.assertEqual(len(items), 2)
+        self.assertEqual([i["page_number"] for i in items], [1, 4])
+
+    def test_no_tables_no_items(self):
+        self.assertEqual(_table_items(doc_with(), FIELD), [])
+
+    def test_single_source(self):
+        self.assertIs(core._table_items, T._table_items)
+
+    def test_stdlib_only(self):
+        import subprocess
+        code = ("import sys, qleric.tables; "
+                "bad = [m for m in sys.modules if m.split('.')[0] in "
+                "{'fitz', 'pymupdf', 'docx', 'PIL', 'tesseract'}]; "
+                "print(len(bad)); assert not bad, bad")
+        p = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

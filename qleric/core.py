@@ -17,34 +17,12 @@ from .packs.pii import EXCLUDE
 from .retrieval.context import _targeted_context
 from .span.scoring import score
 from .span.selection import _score_span, find_span
+from .tables import _table_items
 SYSTEM = ("You are a precise document reader. Extract the requested fields. "
           "For each field return value, verbatim (exact substring from the text), "
           "and page_number (1-based). If not found, value is null.")
 
 
-def _table_items(doc: Document, f: dict) -> list[dict]:
-    """Row-grounded line items: header match -> rows as items with cell bboxes."""
-    cols = [c.lower() for c in f.get("columns", [])]
-    items: list[dict] = []
-    for t in doc.tables:
-        heads = [h.lower() for h in t.headers]
-        if not heads or sum(any(c in h for h in heads) for c in cols) < 2:
-            continue  # not an item table: need 2+ column hits
-        idx = {c: next((i for i, h in enumerate(heads) if c in h), None) for c in cols}
-        for ri, row in enumerate(t.rows):
-            cells = t.cells[ri] if ri < len(t.cells) else []
-            item = {}
-            for c in cols:
-                i = idx[c]
-                if i is not None and i < len(row):
-                    item[c] = row[i].strip()
-            if not any(item.values()):
-                continue
-            verbatim = " ".join(v for v in item.values() if v)
-            boxes = [cells[i] for c in cols if (i := idx[c]) is not None and i < len(cells)]
-            items.append({**item, "verbatim": verbatim, "bboxes": boxes,
-                          "page_number": t.page_number})
-    return items
 
 
 def _schema_hint(fields: list[dict]) -> str:
