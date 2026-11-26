@@ -12,6 +12,7 @@ from .documents import Document
 from .lm import DEFAULT_BIG_MODEL, LMError, chat, has_key
 from .local import TUNE
 from .layout.sections import find_section
+from .normalize import normalize
 from .packs.pii import EXCLUDE
 from .retrieval.context import _targeted_context
 from .span.scoring import score
@@ -99,12 +100,12 @@ def _offline_pass(doc: Document, fields: list[dict], results: dict) -> None:
             span = find_section(doc.body_text, f, stop_fields=stops, scorer=score)
             value = None
             if span:
-                value = local.normalize(f.get("normalize"), span, f.get("strip"),
+                value = normalize(f.get("normalize"), span, f.get("strip"),
                                                         alternates=f.get("normalize_alt"), clean=f.get("clean"))
             if value is None and f.get("fallback"):
                 span = f["fallback"](doc.body_text)
                 if span:
-                    value = local.normalize(f.get("normalize"), span, f.get("strip"),
+                    value = normalize(f.get("normalize"), span, f.get("strip"),
                                                             alternates=f.get("normalize_alt"), clean=f.get("clean"))
             if span:
                 hit = grounding.locate(span.splitlines()[0], doc.pages) or {}
@@ -160,7 +161,7 @@ def _assign_spans(doc: Document, pending: list[dict], results: dict) -> None:
             best = find_span(doc.body_text, f.get("anchors", []),
                              f.get("normalize"), reject=f.get("reject"))
             if best:
-                v0 = local.normalize(f.get("normalize"), best, f.get("strip"),
+                v0 = normalize(f.get("normalize"), best, f.get("strip"),
                                                         alternates=f.get("normalize_alt"), clean=f.get("clean"))
                 rej = f.get("reject")
                 if v0 is not None and not (rej and _re.search(rej, v0, _re.IGNORECASE)):
@@ -181,7 +182,7 @@ def _assign_spans(doc: Document, pending: list[dict], results: dict) -> None:
         if name in results:
             continue
         f = next(x for x in pending if x["name"] == name)
-        value = local.normalize(f.get("normalize"), span,
+        value = normalize(f.get("normalize"), span,
                                 f.get("strip"),
                                 alternates=f.get("normalize_alt"),
                                 clean=f.get("clean"))
