@@ -12,12 +12,9 @@ import re
 from .primitives.defterm import resolve_reference as resolve_reference  # moved here; re-exported for core + external callers
 from .layout.sentences import _sentences as _sentences  # single source (moved verbatim)
 from .layout.sections import find_section as find_section  # single source (moved verbatim + scorer)
-from .layout.windows import candidates  # moved verbatim; stdlib only
-
-try:
-    from rapidfuzz import fuzz
-except ImportError:  # fallback: exact-word overlap only
-    fuzz = None
+from .layout.windows import candidates as candidates  # moved verbatim; stdlib only
+from .span.scoring import score as score  # single source (moved verbatim)
+from .span.selection import find_span as find_span  # single source (moved verbatim)
 
 
 # All tunables in one place. Pack fields may override threshold via
@@ -38,46 +35,6 @@ TUNE = {
     "min_window": 15,            # shortest clause window kept
     "anchor_similarity": 30.0,   # match_first anchored preference floor
 }
-
-
-def _label(span: str) -> str:
-    """Label part of a span: strip trailing values/ids, keep the words."""
-    s = re.sub(r"\s*(?:EUR|USD|GBP)\s*$", "", span, flags=re.IGNORECASE)  # trailing code
-    s = re.sub(r"\s*[$€£]?\s*[0-9][0-9,./\-]*\s*$", "", s)  # trailing number/date
-    s = re.sub(r"\s*[:#]\s*[A-Za-z0-9\-/]*$", "", s)  # trailing :id (only if label remains)
-    return s if re.search(r"[a-zA-Z]", s or "") else span
-
-
-def score(span: str, anchors: list[str]) -> float:
-    """Full-string ratio on the label: substring luck (bill no vs Bill date)
-    loses to true matches (Ref vs ref no). No partial fallback."""
-    label = _label(span)
-    if fuzz is None:
-        words = set(label.lower().split())
-        return max((len(set(a.lower().split()) & words) / max(len(a.split()), 1)
-                    for a in anchors), default=0.0) * 100
-    return max((fuzz.ratio(label.lower(), a.lower()) for a in anchors), default=0.0)
-
-
-def find_span(text: str, anchors: list[str], pattern: str,
-              reject: str | None = None) -> str | None:
-    """Direct pattern hit for self-identifying values (email/phone).
-
-    Prefers anchored spans (pattern + anchor words); falls back to bare values.
-    Generic shapes (dates, money, ids) must go through the global assignment
-    in core, not here. reject skips known traps (year ranges vs phone).
-    """
-    def _ok(s: str) -> bool:
-        return not (reject and re.search(reject, s, re.IGNORECASE))
-    anchored = [s for s in candidates(text)
-                if re.search(pattern, s, re.IGNORECASE)
-                and score(s, anchors) > TUNE["anchor_similarity"] and _ok(s)]
-    if anchored:
-        return max(anchored, key=lambda s: score(s, anchors))
-    for s in candidates(text):  # bare value fallback (no label at all)
-        if re.search(pattern, s, re.IGNORECASE) and _ok(s):
-            return s
-    return None
 
 
 def normalize(pattern: str | None, span: str, strip: list[str] | None = None,

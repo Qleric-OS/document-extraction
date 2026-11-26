@@ -14,6 +14,8 @@ from .local import TUNE
 from .layout.sections import find_section
 from .packs.pii import EXCLUDE
 from .retrieval.context import _targeted_context
+from .span.scoring import score
+from .span.selection import _score_span, find_span
 SYSTEM = ("You are a precise document reader. Extract the requested fields. "
           "For each field return value, verbatim (exact substring from the text), "
           "and page_number (1-based). If not found, value is null.")
@@ -94,7 +96,7 @@ def _offline_pass(doc: Document, fields: list[dict], results: dict) -> None:
             continue
         if strategy == "local" and f.get("section"):
             stops = [x for x in fields if x.get("section")] or None
-            span = find_section(doc.body_text, f, stop_fields=stops, scorer=local.score)
+            span = find_section(doc.body_text, f, stop_fields=stops, scorer=score)
             value = None
             if span:
                 value = local.normalize(f.get("normalize"), span, f.get("strip"),
@@ -155,8 +157,8 @@ def _assign_spans(doc: Document, pending: list[dict], results: dict) -> None:
     scored: list[tuple[float, str, str]] = []  # (score, field, span)
     for f in pending:
         if f.get("match_first") and f.get("normalize"):
-            best = local.find_span(doc.body_text, f.get("anchors", []),
-                                   f.get("normalize"), reject=f.get("reject"))
+            best = find_span(doc.body_text, f.get("anchors", []),
+                             f.get("normalize"), reject=f.get("reject"))
             if best:
                 v0 = local.normalize(f.get("normalize"), best, f.get("strip"),
                                                         alternates=f.get("normalize_alt"), clean=f.get("clean"))
@@ -245,46 +247,6 @@ def _assign_spans(doc: Document, pending: list[dict], results: dict) -> None:
                              "computed": True, "_mechanisms": ["compute"]}
 
 
-def _score_span(span: str, f: dict) -> tuple[float, set]:
-    """Score a span, tracking which mechanisms fired. Pure function for attribution."""
-    s = local.score(span, f.get("anchors", []))
-    mechs: set = set()
-    norm = f.get("normalize")
-    pats = ([norm] if norm else []) + list(f.get("normalize_alt") or [])
-    hit = next((p for p in pats if _re.search(p, span, _re.IGNORECASE)), None)
-    if hit:
-        if f.get("value_first"):
-            # distinctive shape admits the span; anchors decide rank
-            s = max(s, TUNE["value_first_floor"]) + TUNE["value_first_bonus"]
-            mechs.add("value_first")
-        elif s > TUNE["proximity_floor"]:
-            s += TUNE["proximity_boost"]  # anchor-proximate value
-            mechs.add("proximity")
-    trig = (f.get("resolve") or {}).get("triggers", [])
-    if trig and any(_re.search(t, span, _re.IGNORECASE) for t in trig):
-        # pronominal reference: admit for backward resolution
-        s = max(s, TUNE["span_threshold"] + 1.0)
-        mechs.add("resolve_trigger")
-    if _re.match(r"\s*\d+\.\s+[A-Z][A-Z \-/&]+", span):
-        s += TUNE["heading_bonus"]  # numbered section heading in span
-        mechs.add("heading")
-    for h in f.get("headings", []):
-        if h.lower() in span.lower():
-            s += TUNE["headings_bonus"]  # field's own section heading
-            mechs.add("headings")
-            break
-    for pat in f.get("couple", []):
-        if _re.search(pat, span, _re.IGNORECASE):
-            s += TUNE["couple_bonus"]  # verb+value tight adjacency
-            mechs.add("couple")
-            break
-    for pat in f.get("demote", []):
-        if _re.search(pat, span, _re.IGNORECASE):
-            s -= TUNE["demote_penalty"]  # decoy context (incorporation/address)
-            mechs.add("demote")
-            break
-    return s, mechs
-
 def _llm_pass(doc: Document, llm_fields: list[dict], results: dict) -> None:
     """Small model first; escalate flagged fields that miss or unground."""
     if not llm_fields:
@@ -313,7 +275,7 @@ def _backfill(fields: list[dict], results: dict) -> None:
 def _run_lm_pass(doc: Document, llm_fields: list[dict], results: dict,
                  model: str | None = None, tier: str = "small") -> None:
     """Single LLM pass over fields; ground each claim locally. Mutates results."""
-    context, stats = _targeted_context(doc, llm_fields, scorer=local.score)
+    context, stats = _targeted_context(doc, llm_fields, scorer=score)
     results["_retrieval"] = stats  # finalize moves this into meta
     user = "FIELDS:\n" + "\n".join(f"- {f['name']}: {f.get('hint', '')}" for f in llm_fields)
     user += "\n\nDOCUMENT:\n" + context
