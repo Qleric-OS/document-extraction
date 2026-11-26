@@ -17,6 +17,9 @@ def _table_items(doc: Document, f: dict) -> list[dict]:
         if not heads or sum(any(c in h for h in heads) for c in cols) < 2:
             continue  # not an item table: need 2+ column hits
         idx = {c: next((i for i, h in enumerate(heads) if c in h), None) for c in cols}
+        used = [i for i in idx.values() if i is not None]
+        if len(set(used)) < len(used):
+            continue  # ambiguous headers: 2+ columns claim one header (spanning cells)
         for ri, row in enumerate(t.rows):
             cells = t.cells[ri] if ri < len(t.cells) else []
             item = {}

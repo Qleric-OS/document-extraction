@@ -137,6 +137,16 @@ class TestTableItems(unittest.TestCase):
         (item,) = _table_items(doc, {"name": "x", "columns": cols})
         self.assertEqual((item["item"], item["quantity"], item["rate"], item["total"]),
                          ("W", "2", "$10", "$20"))
+    def test_collision_veto_skips_table(self):
+        # All columns claim header 0 (spanning cell): abstain, not garbage.
+        doc = doc_with(Table(page_number=1, headers=["Description Qty Price"],
+                             rows=[["W", "2", "$10"]], cells=[[0, 1, 2]]))
+        self.assertEqual(_table_items(doc, {"name": "x", "columns": ["description", "qty", "price"]}), [])
+
+    def test_partial_collision_still_skips(self):
+        doc = doc_with(Table(page_number=1, headers=["Qty Price", "Notes"],
+                             rows=[["2", "n"]], cells=[[0, 1]]))
+        self.assertEqual(_table_items(doc, {"name": "x", "columns": ["qty", "price"]}), [])
 
 
 if __name__ == "__main__":
