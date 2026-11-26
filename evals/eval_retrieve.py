@@ -10,7 +10,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from qleric import parse  # noqa: E402
-from qleric.core import _targeted_context  # noqa: E402
+from qleric.retrieval import _targeted_context  # noqa: E402
 from qleric.packs import CONTRACT_FIELDS, INVOICE_FIELDS, RESUME_FIELDS  # noqa: E402
 
 FIELDS = {f["name"]: f for f in CONTRACT_FIELDS + INVOICE_FIELDS + RESUME_FIELDS}

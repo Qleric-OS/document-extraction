@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import unittest
 
-from qleric.core import _clean_filing_lines, _targeted_context
+from qleric.retrieval import _clean_filing_lines, _targeted_context
 from qleric.documents import Document, Page
 
 
