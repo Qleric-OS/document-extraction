@@ -24,8 +24,11 @@ BASE = Path("samples/table_corpus")
 def key(row: dict) -> tuple:
     def cell(v):
         return v if v else None
-    return (cell(row.get("description")), cell(row.get("qty") or row.get("quantity")),
-            cell(row.get("price")), cell(row.get("amount") or row.get("total")))
+    desc = row.get("description") or row.get("item") or row.get("details")
+    qty = row.get("qty") or row.get("quantity")
+    price = row.get("price") or row.get("rate")
+    amt = row.get("amount") or row.get("total") or row.get("amt")
+    return (cell(desc), cell(qty), cell(price), cell(amt))
 
 
 def truth_key(cells: list) -> tuple:

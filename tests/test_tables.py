@@ -123,6 +123,20 @@ class TestTableItems(unittest.TestCase):
                 "print(len(bad)); assert not bad, bad")
         p = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
         self.assertEqual(p.returncode, 0, p.stderr)
+    def test_pack_columns_cover_synonyms(self):
+        from qleric.packs import INVOICE_FIELDS
+        f = next(f for f in INVOICE_FIELDS if f["name"] == "line_items")
+        for c in ["item", "details", "rate", "amt"]:
+            self.assertIn(c, f["columns"])
+
+    def test_synonym_headers_map_fully(self):
+        cols = ["description", "item", "details", "qty", "quantity",
+                "price", "rate", "amount", "amt", "total"]
+        doc = doc_with(Table(page_number=1, headers=["Item", "Quantity", "Rate", "Total"],
+                             rows=[["W", "2", "$10", "$20"]], cells=[[0, 1, 2, 3]]))
+        (item,) = _table_items(doc, {"name": "x", "columns": cols})
+        self.assertEqual((item["item"], item["quantity"], item["rate"], item["total"]),
+                         ("W", "2", "$10", "$20"))
 
 
 if __name__ == "__main__":

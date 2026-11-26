@@ -5,8 +5,9 @@ four golden invoices. Keyless, no LLM.
 - invoice / invoice_messy: header-only in the text layer, must return null
   (correct abstention, not a miss).
 
-Row keys are synonym-tolerant (amount|total, qty|quantity): output keys vary
-by matched header today. Canonicalizing keys is a separate slice.
+Row keys are synonym-tolerant (description|item|details, qty|quantity,
+price|rate, amount|total|amt): output keys vary by matched header today.
+Canonicalizing keys is a separate slice.
 
 Usage: PYTHONPATH=. python3 evals/score_tables.py; exit 0 iff all four pass.
 """
@@ -16,9 +17,15 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-
 from qleric import parse, query  # noqa: E402
 from qleric.packs import INVOICE_FIELDS  # noqa: E402
+
+def key(row: dict) -> tuple:
+    desc = row.get("description") or row.get("item") or row.get("details")
+    qty = row.get("qty") or row.get("quantity")
+    price = row.get("price") or row.get("rate")
+    amt = row.get("amount") or row.get("total") or row.get("amt")
+    return (desc, qty, price, amt)
 
 LF = [f for f in INVOICE_FIELDS if f["name"] == "line_items"]
 
@@ -32,9 +39,6 @@ TRUTH: dict[str, list[tuple]] = {
 }
 
 
-def key(row: dict) -> tuple:
-    return (row.get("description"), row.get("qty") or row.get("quantity"),
-            row.get("price"), row.get("amount") or row.get("total"))
 
 
 def main() -> int:
