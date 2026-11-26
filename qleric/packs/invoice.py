@@ -32,5 +32,6 @@ FIELDS = [
      "retrieve": ["buyer", "bill to", "ship to", "sold to", "customer", "client", "invoice to"]},
     {"name": "line_items", "strategy": "table", "hint": "line items from item tables",
      "columns": ["description", "item", "details", "qty", "quantity",
-                 "price", "rate", "amount", "amt", "total"]},
+                 "price", "rate", "amount", "amt", "total"],
+     "label_columns": ["description", "item", "details"]},
 ]

@@ -20,6 +20,9 @@ def _table_items(doc: Document, f: dict) -> list[dict]:
         heads = [h.lower() for h in t.headers]
         if not heads or sum(any(c in h for h in heads) for c in cols) < 2:
             continue  # not an item table: need 2+ column hits
+        labels = [c.lower() for c in f.get("label_columns", [])]
+        if labels and not any(any(lb in h for h in heads) for lb in labels):
+            continue  # no item-name column: terms/decoy table, not items
         idx = {c: next((i for i, h in enumerate(heads) if c in h), None) for c in cols}
         used = [i for i in idx.values() if i is not None]
         if len(set(used)) < len(used):

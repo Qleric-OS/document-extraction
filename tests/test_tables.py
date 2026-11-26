@@ -169,6 +169,28 @@ class TestTableItems(unittest.TestCase):
                              rows=[["Gift note", "", "", ""]], cells=[[0, 1, 2, 3]]))
         (item,) = _table_items(doc, {"name": "x", "columns": ["description", "qty", "price", "amount"]})
         self.assertEqual(item["description"], "Gift note")
+    def test_no_label_column_skips_table(self):
+        # Terms/decoy table: 2 hits but no item-name column.
+        doc = doc_with(Table(page_number=1, headers=["Price Adjustment", "Deposit Total"],
+                             rows=[["+2%", "$18"]], cells=[[0, 1]]))
+        f = {"name": "x", "columns": ["price", "total"],
+             "label_columns": ["description", "item", "details"]}
+        self.assertEqual(_table_items(doc, f), [])
+
+    def test_label_via_synonym_keeps_table(self):
+        doc = doc_with(Table(page_number=1, headers=["Item", "Rate"],
+                             rows=[["W", "$10"]], cells=[[0, 1]]))
+        f = {"name": "x", "columns": ["item", "rate"],
+             "label_columns": ["description", "item", "details"]}
+        (item,) = _table_items(doc, f)
+        self.assertEqual(item["item"], "W")
+
+    def test_no_label_key_keeps_old_behavior(self):
+        # Fields without label_columns are unaffected by the rule.
+        doc = doc_with(Table(page_number=1, headers=["Price Adjustment", "Deposit Total"],
+                             rows=[["+2%", "$18"]], cells=[[0, 1]]))
+        items = _table_items(doc, {"name": "x", "columns": ["price", "total"]})
+        self.assertEqual(len(items), 1)
 
 
 if __name__ == "__main__":
