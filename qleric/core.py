@@ -345,13 +345,30 @@ def _targeted_context(doc: Document, llm_fields: list[dict],
             for m in _re.finditer(r".{0,600}(?:" + "|".join(map(_re.escape, keys)) + r").{0,600}",
                                   text, _re.IGNORECASE | _re.DOTALL):
                 seg = " ".join(m.group(0).split())
-                score = sum(k.lower() in seg.lower() for k in keys)
-                windows.append((score, f["name"], f"[Page {page.number}] {seg}"))
+                s = local.score(seg, keys)  # same ranker as span verdicts (raw counts overrank stuffing)
+                windows.append((s, f["name"], f"[Page {page.number}] {seg}"))
                 hits += 1
-        per_field[f["name"]] = {"keys": len(keys), "windows": hits}
+        per_field[f["name"]] = {"keys": len(keys), "windows": hits, "_keys": keys}
     windows.sort(reverse=True)
+    # Per-key quotas first: every query term deserves representation, so a
+    # keyword-stuffed window can't crowd out the only window carrying a rare
+    # key. Quota order is field order, then key order — deterministic.
+    ordered, _seen = [], set()
+    for f in llm_fields:
+        for k in per_field[f["name"]].pop("_keys"):
+            cands = [w for w in windows
+                     if w[1] == f["name"] and k.lower() in w[2].lower()]
+            if cands:
+                best = max(cands)
+                if best[2] not in _seen:
+                    _seen.add(best[2])
+                    ordered.append(best)
+    for w in windows:
+        if w[2] not in _seen:
+            _seen.add(w[2])
+            ordered.append(w)
     out, total, used = [], 0, {}
-    for score, name, w in windows:
+    for score, name, w in ordered:
         if total + len(w) > budget:
             break
         out.append(w)

@@ -55,5 +55,29 @@ class TestWindows(unittest.TestCase):
         self.assertFalse(stats["fallback"])
 
 
+class TestRanking(unittest.TestCase):
+    # Red pair (filed): keyword-stuffed surroundings outranked the operative
+    # clause under raw key-counts. Fuzzy span-ranking must prefer the gold.
+    def test_stuffed_decoys_lose_to_gold(self):
+        import fitz
+        decoy = ("Renewal notice: the parties acknowledge the forthcoming successive "
+                 "renewal period and its automatic auto-renewal terms. " * 4)
+        filler = ("This amendment is entered into as of March 3 2026 by Alpha Corp "
+                  "and Beta LLC. " * 4)
+        gold = "Amendment: the parties agree to extend the term by two additional years."
+        doc = fitz.open()
+        for _ in range(6):
+            pg = doc.new_page(width=612, height=792)
+            pg.insert_textbox(fitz.Rect(50, 72, 562, 720), decoy, fontsize=10, align=3)
+        pg = doc.new_page(width=612, height=792)
+        pg.insert_textbox(fitz.Rect(50, 72, 562, 700), filler + gold, fontsize=10, align=3)
+        from qleric import parse as _parse
+        d = _parse(doc.tobytes(), "pdf")
+        self.assertFalse(d.pages[-1].sparse)
+        field = {"name": "renewal_term",
+                 "retrieve": ["renew", "successive", "auto-renew", "initial term", "extend"]}
+        ctx, stats = _targeted_context(d, [field], budget=3000)
+        self.assertIn("extend the term by two additional years", ctx)
+
 if __name__ == "__main__":
     unittest.main()
