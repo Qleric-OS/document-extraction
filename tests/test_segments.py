@@ -86,6 +86,50 @@ class TestSegments(unittest.TestCase):
     def test_cells_default_empty(self):
         ts = find_word_tables(HDR + ITEM, 1, H)
         self.assertEqual(ts[0].cells, [])
+    def test_wrap_appends_to_previous(self):
+        xs4 = (72, 200, 300, 400)
+        hdr = row(100, ["Service", "Units", "Price", "Amount"], xs4)
+        g1 = row(120, ["Widget", "2", "$9", "$18"], xs4)
+        wrap = [W(72, 130, "extra detail here")]
+        g2 = row(146, ["Gadget", "1", "$5", "$5"], xs4)
+        ts = find_word_tables(hdr + g1 + wrap + g2, 1, H)
+        self.assertEqual(len(ts), 1)
+        self.assertEqual(ts[0].rows[0][0], "Widget extra detail here")
+        self.assertEqual(len(ts[0].rows), 2)
+
+    def test_leading_wrap_prepends_to_next(self):
+        xs4 = (72, 200, 300, 400)
+        hdr = row(100, ["Service", "Units", "Price", "Amount"], xs4)
+        wrap = [W(72, 112, "product line alpha")]
+        g1 = row(120, ["Fee pack", "2", "$9", "$18"], xs4)
+        ts = find_word_tables(hdr + wrap + g1, 1, H)
+        self.assertEqual(len(ts), 1)
+        self.assertEqual(ts[0].rows[0][0], "product line alpha Fee pack")
+
+    def test_wrap_attaches_to_prev_on_split(self):
+        # Adjacent wrap belongs to the closing block even across a split.
+        xs4 = (72, 200, 300, 400)
+        hdr = row(100, ["Service", "Units", "Price", "Amount"], xs4)
+        g1 = row(120, ["Widget", "2", "$9", "$18"], xs4)
+        wrap = [W(72, 132, "extra detail here")]
+        hdr2 = row(300, ["Fee", "Total"], xs4[:2])
+        g2 = row(320, ["Late", "$3"], xs4[:2])
+        ts = find_word_tables(hdr + g1 + wrap + hdr2 + g2, 1, H)
+        self.assertEqual(len(ts), 2)
+        self.assertEqual(ts[0].rows[0][0], "Widget extra detail here")
+        self.assertEqual(ts[1].headers, ["Fee", "Total"])
+
+    def test_distant_wrap_dropped_on_split(self):
+        # Wrap far from the previous row is dropped, not attached, on split.
+        xs4 = (72, 200, 300, 400)
+        hdr = row(100, ["Service", "Units", "Price", "Amount"], xs4)
+        g1 = row(120, ["Widget", "2", "$9", "$18"], xs4)
+        wrap = [W(72, 200, "extra detail here")]
+        hdr2 = row(300, ["Fee", "Total"], xs4[:2])
+        g2 = row(320, ["Late", "$3"], xs4[:2])
+        ts = find_word_tables(hdr + g1 + wrap + hdr2 + g2, 1, H)
+        self.assertEqual(len(ts), 2)
+        self.assertEqual(ts[0].rows[0][0], "Widget")
 
 
 if __name__ == "__main__":

@@ -4,10 +4,11 @@ Takes (x0, y0, x1, y1, text, ...) word tuples, returns Table objects with
 headers/rows and no cell rects (bboxes unavailable without rulings).
 Columns tile the row width at header-group midpoints, so wide body text
 still assigns. A block opens at a header-quality row (2+ gap-separated
-groups); a wide y-gap before a narrower row splits stacked tables.
-Single-column rows are dropped, wrapped descriptions truncate (filed
-follow-up). Dropped rows still advance the rhythm. Top/bottom 5% bands
-never join. Empty rows are skipped, never ending a block."""
+groups); a wide y-gap splits stacked tables. A col0 single-column line with
+3+ words buffers as a wrap and adopts into the nearest body row's
+description (previous wins ties; never across a split without adjacency).
+Shorter 1-col lines are dropped. Top/bottom 5% bands never join. Empty
+rows are skipped, never ending a block."""
 from __future__ import annotations
 
 from statistics import median
@@ -80,10 +81,14 @@ def find_word_tables(words: list[tuple], page_number: int, page_height: float) -
     body: list[list[str]] = []
     pitches: list[float] = []
     last_y: float | None = None
+    last_body_y: float | None = None
+    pending: list[str] = []  # buffered col0 wrap words awaiting a body row
+    pending_y: float | None = None
 
     def close() -> None:
         if cols is not None and body:
             tables.append(Table(page_number=page_number, headers=head, rows=body))
+        pending.clear()
 
     def pitch_limit() -> float:
         if len(pitches) < 2:
@@ -105,18 +110,38 @@ def find_word_tables(words: list[tuple], page_number: int, page_height: float) -
             continue
         gap = y - last_y if last_y is not None else 0.0
         if gap > pitch_limit() and len(groups) >= 2:
+            if pending and len(pending) > 2 and body and (pending_y - last_body_y) <= pitch_limit():
+                body[-1][0] = (body[-1][0] + " " + " ".join(pending)).strip()
             close()  # stacked table: split, row re-opens below
             cols = _tile(groups)
             head = [" ".join(wd[4] for wd in g) for g in groups]
             body, pitches, last_y = [], [], y
+            pending.clear()
+            pending_y = None
             continue
         cells = _assign(row, cols)
-        if sum(1 for c in cells if c) == 1:
-            last_y = y  # wrap/bridge line: dropped, but still occupies vertical space
+        filled = [i for i, c in enumerate(cells) if c]
+        if len(filled) == 1:
+            last_y = y
+            if filled[0] == 0:
+                pending.extend(cells[0].split())  # col0 wrap: buffer for adoption
+                pending_y = y
             continue
+        if pending and len(pending) > 2:
+            d_prev = pending_y - last_body_y if last_body_y is not None else float("inf")
+            d_next = y - pending_y if pending_y is not None else float("inf")
+            if min(d_prev, d_next) <= pitch_limit():
+                text = " ".join(pending)
+                if d_prev <= d_next and body:
+                    body[-1][0] = (body[-1][0] + " " + text).strip()
+                else:
+                    cells[0] = (text + " " + cells[0]).strip()
+        pending.clear()
+        pending_y = None
         if last_y is not None:
             pitches.append(y - last_y)
         last_y = y
+        last_body_y = y
         body.append(cells)
     close()
     return tables
