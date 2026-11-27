@@ -149,6 +149,23 @@ def gen(shape: str, seed_i: int) -> dict:
         put_row(page, xs2, 150 + (len(rows) + 1) * 20 + 50, dr[0])
         tables_truth.append({"page": 1, "headers": dh, "rows": dr,
                              "is_item": False, "footer_rows": [], "ruled": True})
+    elif shape == "usage":
+        page = doc.new_page()
+        header_lines(page, vendor, inv)
+        heads = ["Service", "Units", "Unit price", "Tax rate", "Amount"]
+        W5 = [190, 70, 90, 70, 90]
+        q1, p1, q2, p2 = 100 + seed_i * 7, 0.01 + seed_i * 0.002, 10 + seed_i, 0.03
+        a1, a2 = round(q1 * p1, 2), round(q2 * p2, 2)
+        rows = [[DESC[seed_i % len(DESC)] + " calls", str(q1), money(p1, fmt), "0.0%", money(a1, fmt)],
+                [DESC[(seed_i + 3) % len(DESC)] + " GB", str(q2), money(p2, fmt), "0.0%", money(a2, fmt)],
+                ["Subtotal", "", "", "", money(round(a1 + a2, 2), fmt)]]
+        xs = draw_grid(page, 72, 150, W5, len(rows) + 1)
+        put_row(page, xs, 150, heads)
+        for k, r in enumerate(rows):
+            put_row(page, xs, 150 + (k + 1) * 20, r)
+        tables_truth.append({"page": 1, "headers": heads, "rows": rows,
+                             "is_item": True, "footer_rows": [2], "ruled": True})
+        exp = [[None, r[1], r[2], r[4]] for r in rows[:2]]
     elif shape == "merged":
         page = doc.new_page()
         header_lines(page, vendor, inv)
@@ -194,7 +211,7 @@ def gen(shape: str, seed_i: int) -> dict:
 
 
 def main() -> None:
-    shapes = ["ruled", "synonym", "footer", "decoy", "borderless", "multipage", "merged", "messy"]
+    shapes = ["ruled", "synonym", "footer", "decoy", "borderless", "multipage", "merged", "messy", "usage"]
     cases = [gen(s, i) for s in shapes for i in range(3)]
     with open(OUT / "table_corpus.jsonl", "w") as f:
         for c in cases:

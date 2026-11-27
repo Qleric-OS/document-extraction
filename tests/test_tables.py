@@ -191,6 +191,50 @@ class TestTableItems(unittest.TestCase):
                              rows=[["+2%", "$18"]], cells=[[0, 1]]))
         items = _table_items(doc, {"name": "x", "columns": ["price", "total"]})
         self.assertEqual(len(items), 1)
+    def test_pack_covers_units(self):
+        from qleric.packs import INVOICE_FIELDS
+        f = next(f for f in INVOICE_FIELDS if f["name"] == "line_items")
+        self.assertIn("units", f["columns"])
+        self.assertIn("units", f["label_columns"])
+
+    def test_units_header_maps_and_labels(self):
+        cols = ["description", "item", "details", "qty", "quantity", "units",
+                "price", "rate", "amount", "amt", "total"]
+        doc = doc_with(Table(page_number=1, headers=["Service", "Units", "Unit price", "Amount"],
+                             rows=[["API calls", "52215", "$0.01", "$5.22"]], cells=[[0, 1, 2, 3]]))
+        f = {"name": "x", "columns": cols,
+             "label_columns": ["description", "item", "details", "units"]}
+        (item,) = _table_items(doc, f)
+        self.assertEqual((item["units"], item["price"], item["amount"]), ("52215", "$0.01", "$5.22"))
+        self.assertNotIn("description", item)
+
+    def test_footer_word_in_unmapped_column_skipped(self):
+        # Footer label sits in an unmapped column: row-wide check still catches it.
+        doc = doc_with(Table(page_number=1, headers=["Service", "Units", "Unit price", "Amount"],
+                             rows=[["API calls", "52215", "$0.01", "$5.22"],
+                                     ["Subtotal", "", "", "$5.22"]], cells=[[0, 1, 2, 3]] * 2))
+        f = {"name": "x",
+             "columns": ["description", "item", "details", "qty", "quantity", "units",
+                         "price", "rate", "amount", "amt", "total"],
+             "label_columns": ["description", "item", "details", "units"]}
+        items = _table_items(doc, f)
+        self.assertEqual(len(items), 1)
+    def test_nameless_row_with_footer_word_skipped(self):
+        # No item-name columns mapped, summary vocabulary in the row: footer.
+        doc = doc_with(Table(page_number=1, headers=["Service", "Units", "Unit price", "Amount"],
+                             rows=[["", "50", "$0.02", "Tax $1.00"]], cells=[[0, 1, 2, 3]]))
+        f = {"name": "x", "columns": ["description", "units", "price", "amount"],
+             "label_columns": ["units"]}
+        self.assertEqual(_table_items(doc, f), [])
+
+    def test_named_partial_row_with_footer_word_kept(self):
+        # A real partial item that happens to mention tax: name + 3 values survive.
+        doc = doc_with(Table(page_number=1, headers=["Description", "Units", "Unit price", "Amount"],
+                             rows=[["Tax consulting", "1", "", "$5"]], cells=[[0, 1, 2, 3]]))
+        f = {"name": "x", "columns": ["description", "units", "price", "amount"],
+             "label_columns": ["description", "units"]}
+        (item,) = _table_items(doc, f)
+        self.assertEqual(item["description"], "Tax consulting")
 
 
 if __name__ == "__main__":

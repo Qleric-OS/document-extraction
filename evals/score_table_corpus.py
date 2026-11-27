@@ -25,7 +25,7 @@ def key(row: dict) -> tuple:
     def cell(v):
         return v if v else None
     desc = row.get("description") or row.get("item") or row.get("details")
-    qty = row.get("qty") or row.get("quantity")
+    qty = row.get("qty") or row.get("quantity") or row.get("units")
     price = row.get("price") or row.get("rate")
     amt = row.get("amount") or row.get("total") or row.get("amt")
     return (cell(desc), cell(qty), cell(price), cell(amt))

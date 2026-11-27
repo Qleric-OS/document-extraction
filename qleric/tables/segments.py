@@ -4,9 +4,9 @@ Takes (x0, y0, x1, y1, text, ...) word tuples, returns Table objects with
 headers/rows and no cell rects (bboxes unavailable without rulings).
 Columns tile the row width at header-group midpoints, so wide body text
 still assigns. A block opens at a header-quality row (2+ gap-separated
-groups) and takes following rows landing in 2+ columns; a wide y-gap
-splits stacked tables. Single-column rows are dropped (wraps/bridges;
-wrapped descriptions truncate -- filed follow-up). Top/bottom 5% bands
+groups); a wide y-gap before a narrower row splits stacked tables.
+Single-column rows are dropped, wrapped descriptions truncate (filed
+follow-up). Dropped rows still advance the rhythm. Top/bottom 5% bands
 never join. Empty rows are skipped, never ending a block."""
 from __future__ import annotations
 
@@ -112,7 +112,8 @@ def find_word_tables(words: list[tuple], page_number: int, page_height: float) -
             continue
         cells = _assign(row, cols)
         if sum(1 for c in cells if c) == 1:
-            continue  # wrap/bridge line: drop (wrapped descriptions truncate; filed)
+            last_y = y  # wrap/bridge line: dropped, but still occupies vertical space
+            continue
         if last_y is not None:
             pitches.append(y - last_y)
         last_y = y

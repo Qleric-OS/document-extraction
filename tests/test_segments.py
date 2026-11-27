@@ -54,6 +54,17 @@ class TestSegments(unittest.TestCase):
         self.assertEqual(len(ts), 1)
         self.assertEqual(ts[0].rows, [["2", "$10"]])
         self.assertEqual(len(ts[0].headers), 2)
+    def test_wrap_does_not_break_pitch(self):
+        # Dropped wrap still advances last_y: second group joins one block.
+        xs4 = (72, 200, 300, 400)
+        hdr = row(100, ["Service", "Units", "Price", "Amount"], xs4)
+        g1 = row(120, ["A calls", "100", "$0.01", "$1.00"], xs4)
+        wrap = [W(72, 132, "extra detail")]
+        foot = row(146, ["Subtotal", "", "", "$1.00"], xs4)
+        g2 = row(160, ["B GB", "10", "$0.03", "$0.30"], xs4)
+        ts = find_word_tables(hdr + g1 + wrap + foot + g2, 1, H)
+        self.assertEqual(len(ts), 1)
+        self.assertEqual(len(ts[0].rows), 3)
 
     def test_gap_splits_stacked(self):
         t2h = row(300, ["Price", "Total"])

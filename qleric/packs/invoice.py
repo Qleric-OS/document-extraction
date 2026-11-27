@@ -31,7 +31,7 @@ FIELDS = [
     {"name": "buyer", "strategy": "llm", "hint": "buying company (the BILL TO / SHIP TO party; NEVER the vendor, letterhead, or Source: filing header)",
      "retrieve": ["buyer", "bill to", "ship to", "sold to", "customer", "client", "invoice to"]},
     {"name": "line_items", "strategy": "table", "hint": "line items from item tables",
-     "columns": ["description", "item", "details", "qty", "quantity",
+     "columns": ["description", "item", "details", "qty", "quantity", "units",
                  "price", "rate", "amount", "amt", "total"],
-     "label_columns": ["description", "item", "details"]},
+     "label_columns": ["description", "item", "details", "units"]},
 ]

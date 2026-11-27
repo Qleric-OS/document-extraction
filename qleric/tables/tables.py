@@ -37,8 +37,9 @@ def _table_items(doc: Document, f: dict) -> list[dict]:
             if not any(item.values()):
                 continue
             vals = [v for v in item.values() if v]
-            if len(vals) <= 2 and any(_FOOTER_RE.search(v) for v in vals):
-                continue  # summary/footer row, not an item
+            has_name = any(item.get(k) for k in ("description", "item", "details"))
+            if any(_FOOTER_RE.search(c) for c in row if c.strip()) and (len(vals) <= 2 or not has_name):
+                continue  # summary/footer row (label may sit in an unmapped column)
             verbatim = " ".join(v for v in item.values() if v)
             boxes = [cells[i] for c in cols if (i := idx[c]) is not None and i < len(cells)]
             items.append({**item, "verbatim": verbatim, "bboxes": boxes,
