@@ -130,6 +130,43 @@ class TestSegments(unittest.TestCase):
         ts = find_word_tables(hdr + g1 + wrap + hdr2 + g2, 1, H)
         self.assertEqual(len(ts), 2)
         self.assertEqual(ts[0].rows[0][0], "Widget")
+    def test_rects_column_major_in_rows_out(self):
+        from qleric.tables.segments import _rows_from_rects
+        # column-major flat input (fitz 1.27 order): 2 cols x 3 rows + header
+        flat = [[0, 20 * r, 10, 20 * r + 10] for c in range(2) for r in range(3)]
+        rows = _rows_from_rects(flat, 3)
+        self.assertEqual(len(rows), 2)  # header stripped
+        self.assertEqual([r[0][0] for r in rows], [0, 0])
+        self.assertEqual([r[0][1] for r in rows], [20, 40])
+
+    def test_rects_row_major_kept(self):
+        from qleric.tables.segments import _rows_from_rects
+        flat = [[10 * c, 20 * r, 10 * c + 10, 20 * r + 10] for r in range(3) for c in range(2)]
+        rows = _rows_from_rects(flat, 3)
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(rows[0][0], [0, 20, 10, 30])
+        self.assertEqual(rows[0][1], [10, 20, 20, 30])
+
+    def test_rects_no_header_kept(self):
+        from qleric.tables.segments import _rows_from_rects
+        flat = [[10 * c, 20 * r, 10 * c + 10, 20 * r + 10] for r in range(2) for c in range(2)]
+        self.assertEqual(len(_rows_from_rects(flat, 3)), 2)
+
+    def test_rects_mismatch_empty(self):
+        from qleric.tables.segments import _rows_from_rects
+        flat = [[0, 0, 10, 10], [0, 50, 10, 60], [0, 100, 10, 110]]
+        self.assertEqual(_rows_from_rects(flat, 5), [])
+        self.assertEqual(_rows_from_rects([], 3), [])
+        self.assertEqual(_rows_from_rects([["junk"]], 2), [])
+
+    def test_rects_grouped_and_objects(self):
+        from qleric.tables.segments import _rows_from_rects
+        class R:
+            def __init__(self, x0, y0, x1, y1): self.x0, self.y0, self.x1, self.y1 = x0, y0, x1, y1
+        grouped = [[R(0, 0, 10, 10), R(10, 0, 20, 10)], [R(0, 20, 10, 30), R(10, 20, 20, 30)]]
+        rows = _rows_from_rects(grouped, 2)
+        self.assertEqual(len(rows), 1)  # header stripped
+        self.assertEqual(rows[0][0][:2], [0, 20])
 
 
 if __name__ == "__main__":

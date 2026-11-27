@@ -235,6 +235,21 @@ class TestTableItems(unittest.TestCase):
              "label_columns": ["description", "units"]}
         (item,) = _table_items(doc, f)
         self.assertEqual(item["description"], "Tax consulting")
+    def test_golden_boxes_share_row_band(self):
+        # Regression: fitz column-major cells were chunked as row-major,
+        # scattering every item's boxes across all rows.
+        from qleric import parse, query
+        from qleric.packs import INVOICE_FIELDS
+        lf = [f for f in INVOICE_FIELDS if f["name"] == "line_items"]
+        doc = parse(open("samples/golden/invoice_table.pdf", "rb").read(), "pdf")
+        items = query(doc, lf, None)["fields"]["line_items"]["value"]
+        self.assertEqual(len(items), 2)
+        bands = []
+        for it in items:
+            ys = {round(b[1]) for b in it["bboxes"]}
+            self.assertEqual(len(ys), 1, f"item boxes span rows: {it['bboxes']}")
+            bands.append(next(iter(ys)))
+        self.assertNotEqual(bands[0], bands[1])
 
 
 if __name__ == "__main__":

@@ -10,7 +10,7 @@ from .ocr import _ocr_page, _tesseract_version
 from .provenance import Provenance
 from .scripts import _scripts_of, _units
 from .types import Document, Page, Table
-from qleric.tables.segments import find_word_tables
+from qleric.tables.segments import _rows_from_rects, find_word_tables
 
 
 def _tables_from_pdf_page(page, number: int) -> list[Table]:
@@ -32,20 +32,13 @@ def _tables_from_pdf_page(page, number: int) -> list[Table]:
                 continue
             if not data:
                 continue
-            try:  # cells is flat row-major: reshape into per-row rects
-                flat = list(t.cells)
-                ncols = len(data[0]) if data and data[0] else 0
-                if ncols and len(flat) == len(data) * ncols:
-                    flat = [flat[i:i + ncols] for i in range(0, len(flat), ncols)]
-                def _r(c):
-                    return [c.x0, c.y0, c.x1, c.y1] if hasattr(c, "x0") else list(c)
-                rects = [[_r(c) for c in row] for row in flat
-                         if isinstance(row, (list, tuple))]
+            try:  # flat cell rects (order varies by fitz version): cluster into rows
+                rects = _rows_from_rects(list(t.cells), len(data))
             except Exception:
                 rects = []
             out.append(Table(page_number=number, headers=[str(c or "") for c in data[0]],
                              rows=[[str(c or "") for c in r] for r in data[1:]],
-                             cells=rects[1:] if rects and len(rects) > len(data[1:]) else rects))
+                             cells=rects))
     except Exception:
         pass
     if out:
