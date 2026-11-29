@@ -42,9 +42,6 @@ def _score_span(span: str, f: dict) -> tuple[float, set]:
             # distinctive shape admits the span; anchors decide rank
             s = max(s, SPAN_DEFAULTS["value_first_floor"]) + SPAN_DEFAULTS["value_first_bonus"]
             mechs.add("value_first")
-        elif s > SPAN_DEFAULTS["proximity_floor"]:
-            s += SPAN_DEFAULTS["proximity_boost"]  # anchor-proximate value
-            mechs.add("proximity")
     trig = (f.get("resolve") or {}).get("triggers", [])
     if trig and any(re.search(t, span, re.IGNORECASE) for t in trig):
         # pronominal reference: admit for backward resolution

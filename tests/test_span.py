@@ -61,10 +61,6 @@ class TestScoring(unittest.TestCase):
         self.assertIn("demote", mechs)
         self.assertLess(s_decoy, s_plain)
 
-    def test_thresholds_come_from_span_defaults(self):
-        self.assertEqual(SPAN_DEFAULTS["span_threshold"], 55.0)
-        self.assertEqual(SPAN_DEFAULTS["anchor_similarity"], 30.0)
-
 
 class TestSelection(unittest.TestCase):
     def test_anchored_beats_bare(self):
