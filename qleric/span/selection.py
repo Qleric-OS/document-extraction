@@ -47,9 +47,6 @@ def _score_span(span: str, f: dict) -> tuple[float, set]:
         # pronominal reference: admit for backward resolution
         s = max(s, SPAN_DEFAULTS["span_threshold"] + 1.0)
         mechs.add("resolve_trigger")
-    if re.match(r"\s*\d+\.\s+[A-Z][A-Z \-/&]+", span):
-        s += SPAN_DEFAULTS["heading_bonus"]  # numbered section heading in span
-        mechs.add("heading")
     for h in f.get("headings", []):
         if h.lower() in span.lower():
             s += SPAN_DEFAULTS["headings_bonus"]  # field's own section heading
