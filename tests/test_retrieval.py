@@ -79,5 +79,30 @@ class TestRanking(unittest.TestCase):
         ctx, stats = _targeted_context(d, [field], budget=3000)
         self.assertIn("extend the term by two additional years", ctx)
 
+
+class TestAnchors(unittest.TestCase):
+    # T1 anchor induction (nsc_002/003, skl_002/003): paraphrase synonyms mined
+    # from filed misses. Pins the pack data; behavior gated by eval_retrieve.
+    def test_nsc_paraphrase_anchors(self):
+        from qleric.packs import CONTRACT_FIELDS
+        f = next(f for f in CONTRACT_FIELDS if f["name"] == "no_solicit_customers")
+        for a in ["clientele", "win their business", "court buyers"]:
+            self.assertIn(a, f["retrieve"])
+
+    def test_skills_paraphrase_anchors(self):
+        from qleric.packs import RESUME_FIELDS
+        f = next(f for f in RESUME_FIELDS if f["name"] == "skills")
+        for a in ["skill", "list", "comma", "separated", "values",
+                  "technical toolbox", "toolbox", "daily drivers", "drivers"]:
+            self.assertIn(a, f["retrieve"])
+
+    def test_paraphrase_recall_keyless(self):
+        gold = "Neither party shall approach the other's clientele to win their business."
+        doc = doc_of("Header fluff about nothing at all.", gold, "Trailing boilerplate text here.")
+        from qleric.packs import CONTRACT_FIELDS as _CF
+        f = next(f for f in _CF if f["name"] == "no_solicit_customers")
+        ctx, _ = _targeted_context(doc, [f])
+        self.assertIn("approach the other's clientele", ctx)
+
 if __name__ == "__main__":
     unittest.main()

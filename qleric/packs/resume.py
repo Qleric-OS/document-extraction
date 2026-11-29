@@ -24,6 +24,8 @@ FIELDS = [
      "anchors": ["education", "qualifications", "academic", "academic background",
                  "degrees", "degree", "university", "school"],
      "member": r"\b(BSc|MSc|PhD|BA\b|MA\b|MBA|degree|university|college)\b"},
-    {"name": "skills", "strategy": "llm", "hint": "skill list as comma-separated values"},
+    {"name": "skills", "strategy": "llm", "hint": "skill list as comma-separated values",
+     "retrieve": ["skill", "list", "comma", "separated", "values",
+                  "technical toolbox", "toolbox", "daily drivers", "drivers"]},
     {"name": "current_title", "strategy": "llm", "hint": "most recent job title"},
 ]
