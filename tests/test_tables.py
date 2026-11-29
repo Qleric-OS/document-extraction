@@ -290,5 +290,45 @@ class TestTableItems(unittest.TestCase):
         self.assertEqual(item["amount"], "$5")
 
 
+class TestDomainSplit(unittest.TestCase):
+    """Extraction-branches invariant: mechanism packages know no domain.
+
+    Invoice words (and every other pack's vocabulary) live in qleric/packs
+    only. If a future edit smuggles a domain synonym into the mechanism to
+    fix a table, this test fails and the fix belongs in the pack instead.
+    """
+    MECH = ["qleric/tables", "qleric/span", "qleric/normalize"]
+    DOMAIN_WORDS = ["invoice", "seller", "buyer", "vendor", "receipt",
+                    "sku", "paypal", "stripe", "resume", "pii", "contract"]
+
+    def test_no_domain_imports(self):
+        import subprocess
+        code = ("import sys, qleric.tables, qleric.span; "
+                "bad = [m for m in sys.modules if m == 'qleric.packs' "
+                "or m.startswith('qleric.packs.')]; "
+                "print(len(bad)); assert not bad, bad")
+        p = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+        self.assertEqual(p.returncode, 0, p.stderr)
+
+    def test_no_domain_words(self):
+        import pathlib
+        import re
+        pat = re.compile(r"\b(%s)\b" % "|".join(self.DOMAIN_WORDS), re.I)
+        root = pathlib.Path(__file__).resolve().parent.parent
+        bad = []
+        for rel in self.MECH:
+            p = root / rel
+            files = [p] if p.suffix == ".py" else sorted(p.glob("*.py"))
+            for f in files:
+                if f.name == "__init__.py":
+                    continue
+                hits = [(i, ln.strip()) for i, ln in enumerate(f.read_text().splitlines(), 1)
+                        if pat.search(ln)]
+                bad.extend("%s:%d: %s" % (f.name, i, ln) for i, ln in hits)
+        self.assertEqual(bad, [])
+
+
 if __name__ == "__main__":
     unittest.main()
+
+
