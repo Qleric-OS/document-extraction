@@ -24,7 +24,7 @@ BASE = Path("samples/table_corpus")
 def key(row: dict) -> tuple:
     def cell(v):
         return v if v else None
-    desc = row.get("description") or row.get("item") or row.get("details")
+    desc = row.get("description") or row.get("item") or row.get("details") or row.get("article")
     qty = row.get("qty") or row.get("quantity") or row.get("units")
     price = row.get("price") or row.get("rate")
     amt = row.get("amount") or row.get("total") or row.get("amt")

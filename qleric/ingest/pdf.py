@@ -10,20 +10,21 @@ from .ocr import _ocr_page, _tesseract_version
 from .provenance import Provenance
 from .scripts import _scripts_of, _units
 from .types import Document, Page, Table
-from qleric.tables.segments import _rows_from_rects, find_word_tables
+from qleric.tables.segments import _rect_band, _rows_from_rects, find_word_tables, find_word_tables_region
 
 
 def _tables_from_pdf_page(page, number: int) -> list[Table]:
     try:
         # Lines-strategy needs vector rulings; drawing-less pages go straight
-        # to whitespace segmentation, and ruled pages with no grid hits fall
-        # through to it. Ruled tables win: never double-count.
+        # to whitespace segmentation. Ruled grids with headers but no body
+        # rows fall back to whitespace below the header.
         if not page.get_drawings():
             return _word_tables_from_page(page, number)
         finder = page.find_tables()
     except Exception:
         return []
     out: list[Table] = []
+    grids: list[tuple] = []  # (data, flat rects)
     try:
         for t in finder:
             try:
@@ -32,15 +33,38 @@ def _tables_from_pdf_page(page, number: int) -> list[Table]:
                 continue
             if not data:
                 continue
-            try:  # flat cell rects (order varies by fitz version): cluster into rows
-                rects = _rows_from_rects(list(t.cells), len(data))
+            try:
+                flat = list(t.cells)
             except Exception:
-                rects = []
-            out.append(Table(page_number=number, headers=[str(c or "") for c in data[0]],
-                             rows=[[str(c or "") for c in r] for r in data[1:]],
-                             cells=rects))
+                flat = []
+            grids.append((data, flat))
     except Exception:
         pass
+    words = None
+    bands = [_rect_band(fl) for _, fl in grids]
+    for i, (data, flat) in enumerate(grids):
+        heads = [str(c or "") for c in data[0]]
+        rows = [[str(c or "") for c in r] for r in data[1:]]
+        if heads and rows:
+            try:  # flat cell rects (order varies by fitz version): cluster into rows
+                rects = _rows_from_rects(flat, len(data))
+            except Exception:
+                rects = []
+            out.append(Table(page_number=number, headers=heads, rows=rows, cells=rects))
+        elif any(heads):
+            out.append(Table(page_number=number, headers=heads, rows=[], cells=[]))
+            band = bands[i]
+            if band is None:
+                continue
+            top = band[0]
+            later = [b[0] for j, b in enumerate(bands) if b and j != i and b[0] > top]
+            bottom = min(later) if later else page.rect.height
+            try:
+                if words is None:
+                    words = page.get_text("words")
+                out.extend(find_word_tables_region(words, top, bottom, number, page.rect.height))
+            except Exception:
+                pass
     if out:
         return out  # ruled tables win; whitespace never double-counts
     return _word_tables_from_page(page, number)

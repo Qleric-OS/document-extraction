@@ -18,7 +18,9 @@ from ..ingest.types import Table
 _Y_GAP = 3.0  # new visual row past this baseline gap (mirrors columns._lines)
 _X_GAP = 12.0  # new column past this horizontal gap (inter-word gaps stay < font size)
 _BAND = 0.05  # page top/bottom fraction excluded as furniture (mirrors columns._BAND)
-_GAP_FLOOR = 26.0  # gap-split floor before pitch history exists
+_GAP_FLOOR = 40.0  # gap-split floor before pitch history exists: above the
+  # widest observed in-table gap (38pt orphan header-to-body) and below the
+  # narrowest stacked-table gap (50pt decoy corpus). Decathlon rows run 27-28.
 _GAP_MULT = 1.8  # split past this multiple of the running median pitch
 
 
@@ -58,6 +60,32 @@ def _tile(groups: list[list[tuple]]) -> list[tuple[float, float]]:
     mids = [(groups[i][-1][2] + groups[i + 1][0][0]) / 2 for i in range(len(groups) - 1)]
     bounds = [0.0] + mids + [float("inf")]
     return list(zip(bounds, bounds[1:]))
+
+
+def find_word_tables_region(words: list[tuple], top: float, bottom: float,
+                            page_number: int, page_height: float) -> list["Table"]:
+    """Whitespace tables within a y-band: filter words, delegate to blocks."""
+    inband = [w for w in words if top <= w[1] < bottom]
+    return find_word_tables(inband, page_number, page_height)
+
+
+def _rect_band(flat) -> tuple[float, float] | None:
+    """Y-extent of flat cell rects: (min y0, max y1). None if unparseable."""
+    items: list = []
+    for c in flat or []:
+        if (isinstance(c, (list, tuple)) and (len(c) != 4 or not all(isinstance(v, (int, float)) for v in c))):
+            items.extend(c)  # grouped row: flatten one level
+        else:
+            items.append(c)
+    ys = []
+    for c in items:
+        try:
+            v = [c.x0, c.y0, c.x1, c.y1] if hasattr(c, "x0") else [float(x) for x in c]
+        except Exception:
+            continue
+        if len(v) == 4:
+            ys += [v[1], v[3]]
+    return (min(ys), max(ys)) if ys else None
 
 
 def _rows_from_rects(flat: list, n_data: int) -> list[list[list[float]]]:

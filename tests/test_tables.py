@@ -197,6 +197,23 @@ class TestTableItems(unittest.TestCase):
         self.assertIn("units", f["columns"])
         self.assertIn("units", f["label_columns"])
 
+    def test_pack_covers_article(self):
+        from qleric.packs import INVOICE_FIELDS
+        f = next(f for f in INVOICE_FIELDS if f["name"] == "line_items")
+        self.assertIn("article", f["columns"])
+        self.assertIn("article", f["label_columns"])
+
+    def test_article_header_maps_fully(self):
+        cols = ["description", "item", "details", "article", "qty", "quantity", "units",
+                "price", "rate", "amount", "amt", "total"]
+        doc = doc_with(Table(page_number=1, headers=["Article No.", "Qty", "Unit Price", "Total"],
+                             rows=[["EG7597", "1", "249,95", "249,95"]], cells=[[0, 1, 2, 3]]))
+        f = {"name": "x", "columns": cols,
+             "label_columns": ["description", "item", "details", "article", "units"]}
+        (item,) = _table_items(doc, f)
+        self.assertEqual((item["article"], item["qty"], item["price"], item["total"]),
+                         ("EG7597", "1", "249,95", "249,95"))
+
     def test_units_header_maps_and_labels(self):
         cols = ["description", "item", "details", "qty", "quantity", "units",
                 "price", "rate", "amount", "amt", "total"]
@@ -250,6 +267,27 @@ class TestTableItems(unittest.TestCase):
             self.assertEqual(len(ys), 1, f"item boxes span rows: {it['bboxes']}")
             bands.append(next(iter(ys)))
         self.assertNotEqual(bands[0], bands[1])
+
+    def test_nameless_row_dropped(self):
+        # Subheader/footer/address rows carry no item name even when other cells match.
+        f = {"name": "x", "columns": ["description", "item", "details", "article", "qty", "price", "amount"],
+             "label_columns": ["description", "item", "details", "article"]}
+        doc = doc_with(Table(page_number=1, headers=["Article No.", "Qty", "Unit Price", "Total"],
+                             rows=[["", "", "(Net)", "GBP"],
+                                     ["EG7597", "1", "208,29", "249,95"]], cells=[[0, 1, 2, 3], [0, 1, 2, 3]]))
+        items = _table_items(doc, f)
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]["article"], "EG7597")
+
+    def test_nameless_check_needs_label_column(self):
+        # No name columns mapped: old behavior preserved (partial rows kept).
+        f = {"name": "x", "columns": ["qty", "price", "amount"]}
+        doc = doc_with(Table(page_number=1, headers=["Qty", "Price", "Amount"],
+                             rows=[["", "1", "$5"]], cells=[[0, 1, 2]]))
+        (item,) = _table_items(doc, f)
+        self.assertEqual(item["qty"], "")
+        self.assertEqual(item["price"], "1")
+        self.assertEqual(item["amount"], "$5")
 
 
 if __name__ == "__main__":

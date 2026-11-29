@@ -180,6 +180,26 @@ def gen(shape: str, seed_i: int) -> dict:
                              "rows": [[r[0], f"{r[1]} @ {r[2]}", r[3]] for r in rows],
                              "is_item": True, "footer_rows": [], "ruled": True})
         exp = [list(r) for r in rows]
+    elif shape == "orphan":
+        # Ruled header only, whitespace body below: exercises header-only fallthrough.
+        page = doc.new_page()
+        header_lines(page, vendor, inv)
+        heads = HDR_STD
+        W2 = [200, 60, 90, 60, 80]
+        xs = draw_grid(page, 72, 150, W2, 1)
+        put_row(page, xs, 150, heads)
+        rows = item_rows(2, fmt)
+        xb = [72]
+        for w in W2:
+            xb.append(xb[-1] + w)
+        y = 150 + 20
+        for r in rows:
+            y += 18
+            for i, c in enumerate(r):
+                page.insert_text((xb[i] + 4, y + 14), c, fontsize=10)
+        tables_truth.append({"page": 1, "headers": heads, "rows": rows,
+                             "is_item": True, "footer_rows": [], "ruled": False})
+        exp = [list(r) for r in rows]
     else:
         page = doc.new_page()
         header_lines(page, vendor, inv)
@@ -211,7 +231,7 @@ def gen(shape: str, seed_i: int) -> dict:
 
 
 def main() -> None:
-    shapes = ["ruled", "synonym", "footer", "decoy", "borderless", "multipage", "merged", "messy", "usage"]
+    shapes = ["ruled", "synonym", "footer", "decoy", "borderless", "multipage", "merged", "messy", "usage", "orphan"]
     cases = [gen(s, i) for s in shapes for i in range(3)]
     with open(OUT / "table_corpus.jsonl", "w") as f:
         for c in cases:

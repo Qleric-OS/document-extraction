@@ -167,7 +167,36 @@ class TestSegments(unittest.TestCase):
         rows = _rows_from_rects(grouped, 2)
         self.assertEqual(len(rows), 1)  # header stripped
         self.assertEqual(rows[0][0][:2], [0, 20])
+    def test_wide_pitch_does_not_split(self):
+        # Real invoices run ~27-28pt row pitch (Decathlon); the split floor
+        # sits above that and below stacked-table gaps (~50pt decoy).
+        xs4 = (72, 200, 300, 400)
+        words = row(100, ["A", "B", "C", "D"], xs4)
+        words += row(128, ["1", "2", "3", "4"], xs4)
+        words += row(155, ["5", "6", "7", "8"], xs4)
+        ts = find_word_tables(words, 1, H)
+        self.assertEqual(len(ts), 1)
+        self.assertEqual(len(ts[0].rows), 2)
 
+    def test_region_filters_words(self):
+        from qleric.tables.segments import find_word_tables_region
+        xs4 = (72, 200, 300, 400)
+        words = row(100, ["A", "B", "C", "D"], xs4) + row(120, ["1", "2", "3", "4"], xs4)
+        words += row(500, ["X", "Y", "Z", "W"], xs4) + row(520, ["9", "8", "7", "6"], xs4)
+        ts = find_word_tables_region(words, 90, 200, 1, H)
+        self.assertEqual(len(ts), 1)
+        self.assertEqual(ts[0].headers, ["A", "B", "C", "D"])
+        self.assertEqual(len(ts[0].rows), 1)
+        ts2 = find_word_tables_region(words, 490, 792, 1, H)
+        self.assertEqual(len(ts2), 1)
+        self.assertEqual(ts2[0].headers, ["X", "Y", "Z", "W"])
+
+    def test_rect_band(self):
+        from qleric.tables.segments import _rect_band
+        self.assertEqual(_rect_band([[0, 10, 5, 20], [5, 10, 9, 30]]), (10, 30))
+        self.assertEqual(_rect_band([]), None)
+        self.assertEqual(_rect_band([["x"]]), None)
+        self.assertEqual(_rect_band([[(0, 10, 5, 20)], [(5, 0, 9, 5)]]), (0, 20))
 
 if __name__ == "__main__":
     unittest.main()

@@ -36,6 +36,9 @@ def _table_items(doc: Document, f: dict) -> list[dict]:
                     item[c] = row[i].strip()
             if not any(item.values()):
                 continue
+            name_cols = [c for c in (f.get("label_columns") or []) if idx.get(c) is not None]
+            if name_cols and not any(item.get(c) for c in name_cols):
+                continue  # nameless row: subheader/footer/address, not an item
             vals = [v for v in item.values() if v]
             has_name = any(item.get(k) for k in ("description", "item", "details"))
             if any(_FOOTER_RE.search(c) for c in row if c.strip()) and (len(vals) <= 2 or not has_name):
