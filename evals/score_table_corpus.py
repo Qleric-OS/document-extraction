@@ -41,7 +41,7 @@ def main() -> int:
     agg: dict[str, dict] = {}
     for case in cases:
         data = open(BASE / Path(case["pdf"]).name, "rb").read()
-        res = query(parse(data, "pdf"), LF, data)["fields"].get("line_items") or {}
+        res = query(parse(data, "pdf"), LF, data, deep=False)["fields"].get("line_items") or {}
         items = res.get("value") or []
         got = sorted(map(key, items), key=repr)
         exp = sorted(map(truth_key, case["expected"]["line_items"]), key=repr)

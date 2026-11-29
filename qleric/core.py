@@ -37,8 +37,8 @@ def query(doc: Document, fields: list[dict], pdf_data: bytes | None = None,
 
     deep=None (default) is auto: the small tier fills gaps and the big tier
     escalates failures whenever a key is present; without a key the call is
-    pure keyless. Pass deep=False to force keyless, deep=True to force it.
-    """
+    pure keyless. Pass deep=False to force keyless (no model calls even with
+    a key present), deep=True to force it."""
     if deep is None:
         deep = has_key()
     results: dict[str, dict] = {}
@@ -46,7 +46,7 @@ def query(doc: Document, fields: list[dict], pdf_data: bytes | None = None,
     llm_fields = [f for f in fields
                   if f["name"] not in results
                   and (deep or f.get("strategy", "llm") == "llm")]
-    _llm_pass(doc, llm_fields, results)
+    _llm_pass(doc, llm_fields, results, dry=(deep is False))
     _backfill(fields, results)
     return finalize(doc, results, pdf_data)
 
@@ -226,11 +226,13 @@ def _assign_spans(doc: Document, pending: list[dict], results: dict) -> None:
                              "computed": True, "_mechanisms": ["compute"]}
 
 
-def _llm_pass(doc: Document, llm_fields: list[dict], results: dict) -> None:
-    """Small model first; escalate flagged fields that miss or unground."""
+def _llm_pass(doc: Document, llm_fields: list[dict], results: dict, dry: bool = False) -> None:
+    """Small model first; escalate flagged fields that miss or unground. dry=True records stats and abstains without any model call."""
     if not llm_fields:
         return  # keyless local-only; _backfill writes the honest notes
-    _run_lm_pass(doc, llm_fields, results, model=None)
+    _run_lm_pass(doc, llm_fields, results, model=None, dry=dry)
+    if dry:
+        return  # no escalation without model calls
     big_fields = [f for f in llm_fields if f.get("escalate")
                   and not results.get(f["name"], {}).get("grounded")]
     if big_fields:
@@ -249,13 +251,17 @@ def _backfill(fields: list[dict], results: dict) -> None:
                 note = "no match at any tier"
             results[f["name"]] = {"value": None, "grounded": False,
                                   "source": f.get("strategy", "llm"), "note": note}
-
-
 def _run_lm_pass(doc: Document, llm_fields: list[dict], results: dict,
-                 model: str | None = None, tier: str = "small") -> None:
+                 model: str | None = None, tier: str = "small", dry: bool = False) -> None:
     """Single LLM pass over fields; ground each claim locally. Mutates results."""
     context, stats = _targeted_context(doc, llm_fields, scorer=score)
     results["_retrieval"] = stats  # finalize moves this into meta
+    if dry:  # keyless by contract: abstain honestly, never call the model
+        for f in llm_fields:
+            results.setdefault(f["name"], {"value": None, "grounded": False,
+                                           "source": f.get("strategy", "llm"),
+                                           "note": "keyless (deep=False): abstained without model call"})
+        return
     user = "FIELDS:\n" + "\n".join(f"- {f['name']}: {f.get('hint', '')}" for f in llm_fields)
     user += "\n\nDOCUMENT:\n" + context
     try:

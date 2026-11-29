@@ -31,7 +31,7 @@ def main() -> int:
     for case in REAL:
         with open(case["pdf"], "rb") as f:
             data = f.read()
-        res = query(parse(data, "pdf"), PACKS[case["pack"]], data)
+        res = query(parse(data, "pdf"), PACKS[case["pack"]], data, deep=False)
         exp = case["expected"]
         print(f"=== {case['id']} {res['meta']['grounding_rate']} ===")
         for name, want in exp.items():

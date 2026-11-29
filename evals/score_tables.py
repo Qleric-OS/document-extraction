@@ -45,7 +45,7 @@ def main() -> int:
     fails = 0
     for name, exp in TRUTH.items():
         data = open(f"samples/golden/{name}.pdf", "rb").read()
-        res = query(parse(data, "pdf"), LF, data)["fields"].get("line_items") or {}
+        res = query(parse(data, "pdf"), LF, data, deep=False)["fields"].get("line_items") or {}
         got = sorted(map(key, res.get("value") or []))
         want = sorted(exp)
         rec = sum(1 for e in want if e in got)
