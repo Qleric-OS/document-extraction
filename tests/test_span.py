@@ -96,6 +96,16 @@ class TestContract(unittest.TestCase):
         self.assertIs(L.score, sco.score)
         self.assertIs(L.find_span, sel.find_span)
 
+    def test_tune_is_derived_not_copied(self):
+        # S4 step 0: TUNE merges SPAN_DEFAULTS by import. Drift unrepresentable.
+        import qleric.local as L
+        from qleric.span import SPAN_DEFAULTS
+        for k, v in SPAN_DEFAULTS.items():
+            self.assertEqual(L.TUNE[k], v)
+        for k in ["match_first_score", "stop_threshold", "long_line", "min_window"]:
+            self.assertIn(k, L.TUNE)
+            self.assertNotIn(k, SPAN_DEFAULTS)
+
     def test_import_closure(self):
         code = ("import sys; import qleric.span; "
                 "banned = [m for m in sys.modules if m.split('.')[0:2] == ['qleric', 'x'] or m in "
