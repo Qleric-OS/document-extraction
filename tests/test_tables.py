@@ -409,7 +409,7 @@ class TestHeaderFusion(unittest.TestCase):
                                    "columns": ["contract year", "royalty", "payment"]})
         self.assertEqual(items, [])
 
-    def test_short_fused_text_still_needs_a_head_hit(self):
+    def test_short_fused_labels_may_initiate_the_match(self):
         doc = doc_with(Table(page_number=1, headers=["(i)", "Terms"],
                              rows=[["(ii)", "Royalty accrues"],
                                    ["(iii)", "Payment due now"],
@@ -417,7 +417,8 @@ class TestHeaderFusion(unittest.TestCase):
                              cells=[[0, 0]] * 3))
         items = _table_items(doc, {"name": "line_items",
                                    "columns": ["contract year", "royalty", "payment"]})
-        self.assertEqual(items, [])
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]["royalty"], "Cash $500 paid")
 
 
 

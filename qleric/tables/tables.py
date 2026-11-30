@@ -13,6 +13,7 @@ _FOOTER_RE = _re.compile(r"(?i)\b(subtotals?|totals?|balance|tax|vat|amount due|
 
 _MONEY_RE = _re.compile(r"[$%£€¥]|\d{1,3}(,\d{3})+(\.\d+)?|\d,\d{2}(?!\d)")
 _NUMERIC_TOK = _re.compile(r"^\(?[\d.]+\)?$")
+_YEAR_ONLY = _re.compile(r"^\(?\d{4}\)?$")
 _FUSE_CAP = 4  # max leading rows absorbed into the header block
 _FUSE_WORDS = 7  # fused cells are labels, not sentences
 
@@ -24,11 +25,14 @@ def _is_data_row(row: list[str] | None) -> bool:
     2+ bare numbers ('1 1' quantities). One embedded digit ('Less than
     1 year', 'Sep. 30, 2014 (1)') is header phrasing, not a value;
     parenthesized groups count only when they ARE the cell ('(3.5)').
+    A row of nothing but years ('2011', '2010') labels columns.
     """
-    for cell in row or []:
-        c = (cell or "").strip()
-        if not c:
-            continue
+    cells = [(c or "").strip() for c in (row or []) if (c or "").strip()]
+    if not cells:
+        return False
+    if all(_YEAR_ONLY.match(c) for c in cells):
+        return False
+    for c in cells:
         if _MONEY_RE.search(c):
             return True
         if _NUMERIC_TOK.match(c):
@@ -85,15 +89,17 @@ def _table_items(doc: Document, f: dict) -> list[dict]:
         used = [i for i in idx.values() if i is not None]
         if len(set(used)) < len(used):
             continue  # ambiguous headers: 2+ columns claim one header (spanning cells)
-        if any(v is not None for v in idx.values()):  # fused refines, never initiates:
-            for c in cols:  # unmatched columns may claim fused text, never a taken slot
-                if idx[c] is not None:
-                    continue
-                for j, s in enumerate(stacked):
-                    if j not in used and c in s and c not in heads[j]:
-                        idx[c] = j
-                        used.append(j)
-                        break
+        # Fused labels may initiate the match: word-cap keeps prose out,
+        # lookahead keeps dateless tables whole, heads-first matching keeps
+        # working tables identical. Unmatched columns never take used slots.
+        for c in cols:
+            if idx[c] is not None:
+                continue
+            for j, s in enumerate(stacked):
+                if j not in used and c in s and c not in heads[j]:
+                    idx[c] = j
+                    used.append(j)
+                    break
         for ri, row in enumerate(t.rows[n_fused:], start=n_fused):
             cells = t.cells[ri] if ri < len(t.cells) else []
             item = {}
