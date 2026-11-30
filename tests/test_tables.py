@@ -328,6 +328,100 @@ class TestDomainSplit(unittest.TestCase):
         self.assertEqual(bad, [])
 
 
+class TestHeaderFusion(unittest.TestCase):
+    """Leading non-data rows join the header block; values never do."""
+
+    def test_multiline_header_row_fuses(self):
+        doc = doc_with(Table(page_number=1, headers=["Payments Due by Period", "Total"],
+                             rows=[["Less than 1 year", "Total"],
+                                   ["$ 1,362", "$1,726,362"],
+                                   ["34,541", "120,791"]],
+                             cells=[[0, 0]] * 3))
+        items = _table_items(doc, {"name": "line_items", "columns": ["payment", "total"]})
+        self.assertEqual(len(items), 2)
+        self.assertEqual(items[0]["payment"], "$ 1,362")
+
+    def test_money_lead_row_never_fuses(self):
+        doc = doc_with(Table(page_number=1, headers=["Issued", "(millions)"],
+                             rows=[["Opening", "(106) 1,328"],
+                                   ["Sold", "5 5"]],
+                             cells=[[0, 0]] * 2))
+        items = _table_items(doc, {"name": "line_items", "columns": ["issued", "millions"]})
+        self.assertEqual(len(items), 2)
+        self.assertEqual(items[0]["issued"], "Opening")
+
+    def test_numeric_token_rule(self):
+        from qleric.tables.tables import _is_data_row
+        self.assertFalse(_is_data_row(["Less than 1 year", "Total"]))
+        self.assertFalse(_is_data_row(["Sep. 30, 2014 (1)"]))
+        self.assertTrue(_is_data_row(["Vesting", "1 1"]))
+        self.assertTrue(_is_data_row(["Widgets", "6.66"]))
+        self.assertTrue(_is_data_row(["Rate", "(3.5)"]))
+        self.assertTrue(_is_data_row(["Price", "£115.00"]))
+        self.assertTrue(_is_data_row(["Qty", "208,29"]))
+
+    def test_prefer_heads_never_vetoes_working_table(self):
+        doc = doc_with(Table(page_number=1, headers=["A x", "B"],
+                             rows=[["b word", ""],
+                                   ["10", "20"]],
+                             cells=[[0, 0]] * 2))
+        items = _table_items(doc, {"name": "line_items", "columns": ["x", "b"]})
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]["x"], "10")
+
+    def test_ragged_row_stops_fusion(self):
+        doc = doc_with(Table(page_number=1, headers=["H1", "H2"],
+                             rows=[["only one"],
+                                   ["a", "b"]],
+                             cells=[[0, 0]] * 2))
+        items = _table_items(doc, {"name": "line_items", "columns": ["h1", "h2"]})
+        self.assertEqual(len(items), 2)
+
+    def test_dateless_table_keeps_every_row(self):
+        doc = doc_with(Table(page_number=1, headers=["Milestone", "Owner"],
+                             rows=[["Kickoff", "Ann"],
+                                   ["Launch", "Bo"]],
+                             cells=[[0, 0]] * 2))
+        items = _table_items(doc, {"name": "line_items", "columns": ["milestone", "owner"]})
+        self.assertEqual(len(items), 2)
+
+    def test_fragment_row_fuses_only_with_data_below(self):
+        kw = {"name": "line_items", "columns": ["volume", "price"]}
+        frag = Table(page_number=1, headers=["Volume1 Structural", "Price"],
+                     rows=[["Changes", "Geographic Mix"]],
+                     cells=[[0, 0]])
+        self.assertEqual(len(_table_items(doc_with(frag), kw)), 1)  # guard: untouched
+        fused = Table(page_number=1, headers=["Volume1 Structural", "Price"],
+                      rows=[["Changes", "Geographic Mix"],
+                            ["3", "4"]],
+                      cells=[[0, 0]] * 2)
+        items = _table_items(doc_with(fused), kw)
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]["volume"], "3")
+
+    def test_prose_table_never_initiates_from_fused_text(self):
+        doc = doc_with(Table(page_number=1, headers=["(i)", "During the Term"],
+                             rows=[["(ii)", "A Royalty obligation shall accrue"],
+                                   ["(iii)", "Payment is due within 30 days"],
+                                   ["(iv)", "Totals $500 on delivery"]],
+                             cells=[[0, 0]] * 3))
+        items = _table_items(doc, {"name": "line_items",
+                                   "columns": ["contract year", "royalty", "payment"]})
+        self.assertEqual(items, [])
+
+    def test_short_fused_text_still_needs_a_head_hit(self):
+        doc = doc_with(Table(page_number=1, headers=["(i)", "Terms"],
+                             rows=[["(ii)", "Royalty accrues"],
+                                   ["(iii)", "Payment due now"],
+                                   ["(iv)", "Cash $500 paid"]],
+                             cells=[[0, 0]] * 3))
+        items = _table_items(doc, {"name": "line_items",
+                                   "columns": ["contract year", "royalty", "payment"]})
+        self.assertEqual(items, [])
+
+
+
+
 if __name__ == "__main__":
     unittest.main()
 
