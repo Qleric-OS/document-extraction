@@ -4,11 +4,9 @@
 
 Every answer comes with the exact words it came from, the page, and where they sit on that page. If qleric can't point to it, it doesn't answer.
 
-<img src="samples/golden/invoice_annotated.png" width="600" alt="Invoice with every extracted value highlighted">
+<img src="assets/figures/hero.svg" width="800" alt="Contract page with highlighted spans, each joined by a line to its JSON field with quote, page and position">
 
-*Every value qleric returned, highlighted on the original page.*
-
-> **[INSERT FIGURE: hero image]** Swap the current invoice image for a side-by-side: a real-looking contract page on the left with highlighted spans, and on the right the matching JSON, with a thin line joining each highlight to its field. It should get "answer + proof" across in one look.
+*Every value qleric returned, highlighted on the original page — each highlight wired to its field, quote, and position.*
 
 ## Why
 
@@ -23,7 +21,7 @@ qleric works the other way round:
 
 The goal is to keep shrinking the share of work that needs a model, until reading the document costs close to nothing. What's left is a clean set of facts with sources attached, and bigger models can reason over that cheaply instead of re-reading 200 pages every time.
 
-> **[INSERT FIGURE: the funnel]** A left-to-right funnel. A document goes in, then three stages narrowing in width: "Plain code: most fields, $0", "Small model: the leftovers, fractions of a cent", "Big model: rare, flagged only". Underneath, one bar runs the whole width labelled "Checked against the page", ending in either "Answer + proof" or "Not found". Thin lines, two colours, no icons.
+<img src="assets/figures/funnel.svg" width="800" alt="Funnel: document in, plain code, small model, then big model, with a full-width check against the page">
 
 ## What you get
 
@@ -116,7 +114,7 @@ On the built-in test set of 105 messy synthetic documents, **with no model at al
 
 Run it yourself with `python evals/eval.py samples/corpus/corpus.jsonl`. You can also check it against your own files: put PDFs in `samples/real/` and expected answers in `evals/real_truth_local.py`, then run `python -m evals.validate_real`. Git ignores both, so they stay on your machine.
 
-> **[INSERT FIGURE: results chart]** A horizontal bar per field type (invoice, resume, PII, contract clauses), each split into three colours: "plain code", "small model", "big model". A second axis or label shows cost per document. Use the latest keyed run and the blind run on public contracts (CUAD). It should show most of each bar is plain code and costs $0.
+<img src="assets/figures/results.svg" width="800" alt="Keyless results per field type: share of fields answered by plain code at zero cost">
 
 ## Status
 
