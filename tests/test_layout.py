@@ -162,11 +162,20 @@ class TestSections(unittest.TestCase):
                    "The effects of termination shall survive closing.\n"
                    "13. GOVERNING LAW\n"
                    "This agreement is governed by the laws of Texas.")
+        def _has_grant(val: str) -> bool:
+            for s in _sentences(val):
+                if "terminat" not in s.lower():
+                    continue
+                if not any(w in s.lower() for w in ("convenience", "without cause")):
+                    continue
+                if any(w in s.lower() for w in ("surviv", "consequences")):
+                    continue
+                return True
+            return False
+
         field = {"anchors": ["termination"], "heading": r"(?i)^\s*\d+\.",
                  "threshold": 10.0,
-                 "qualify": r"(?i)convenience|without cause",
-                 "qualify_strong": r"(?i)convenience|without cause",
-                 "disqualify": r"(?i)surviv|consequences"}
+                 "qualify": _has_grant}
         stop = [{"section": True, "anchors": ["governing law"]}]
         for got in self.both(grant, field, stop):
             self.assertIn("for convenience", got)

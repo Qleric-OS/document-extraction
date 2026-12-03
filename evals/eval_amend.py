@@ -7,6 +7,7 @@ single-doc baseline (query base only) which returns stale by construction.
 """
 from __future__ import annotations
 
+import functools
 import json
 import re as _re
 import sys
@@ -20,6 +21,7 @@ from qleric.resolve import resolve  # noqa: E402
 from evals.eval import match, norm as _norm  # noqa: E402
 
 FIELDS = {f["name"]: f for f in CONTRACT_FIELDS}
+DATE_FIELDS = [f for f in CONTRACT_FIELDS if f["name"] in ("agreement_date", "effective_date")]
 def _stale_hit(sup: list, v: str) -> bool:
     """Superseded-value detection: date-aware when both sides parse, else
     the legacy bounded-substring check. Canonical comparison stops format
@@ -42,6 +44,7 @@ def _stale_hit(sup: list, v: str) -> bool:
             return True
     return False
 
+@functools.lru_cache(maxsize=None)
 def _load(pdf: str):
     p = Path(pdf)
     if not p.is_absolute():
@@ -58,7 +61,7 @@ def main(corpus: str = "samples/amend_corpus/amend_corpus.jsonl") -> None:
         docs = [_load(d["pdf"]) for d in r["docs"]]
         expd = r["expected"]
         exp = expd["value"]
-        got = resolve(docs, field, [d.get("role") for d in r["docs"]])
+        got = resolve(docs, field, [d.get("role") for d in r["docs"]], date_fields=DATE_FIELDS)
         v = got.get("value")
         diag = r.get("diagnostic")
         if expd.get("abstain"):
@@ -103,18 +106,17 @@ def main(corpus: str = "samples/amend_corpus/amend_corpus.jsonl") -> None:
             if any(_norm(c) in verb or verb in _norm(c) for c in chain):
                 precise += 1
         prec = precise / max(len(cited), 1) if cited else (1.0 if not v else 0.0)
+        # single-doc baseline: base doc only (returns stale by construction)
+        bres = query(docs[0], [field], None, deep=False)
+        bv = ((bres["fields"] or {}).get(r["field"]) or {}).get("value")
         # Stale: returned value matches a superseded one (M1 pairs fall back
         # to the base value when no superseded set is recorded). Bounded so
         # "$9,000,000" does not match inside "$19,000,000".
         sup = r.get("superseded", expd.get("superseded"))
         if sup is None:
-            bv0 = _base_value(r, field)
-            sup = [bv0] if (r.get("moved") and bv0 is not None) else []
+            sup = [bv] if (r.get("moved") and bv is not None) else []
         if exp is not None and v is not None and not diag and _stale_hit(sup, v):
             stale += 1
-        # single-doc baseline: base doc only (returns stale by construction)
-        bres = query(docs[0], [field], None, deep=False)
-        bv = ((bres["fields"] or {}).get(r["field"]) or {}).get("value")
         if exp is not None and match(r["field"], bv, exp):
             bhit += 1
         if diag:
@@ -135,12 +137,6 @@ def main(corpus: str = "samples/amend_corpus/amend_corpus.jsonl") -> None:
     print(f"operative: {tp}/{n} = {tp/max(n,1):.2f}  chain_recall={rec_sum/max(n,1):.2f}  "
           f"chain_precision={prec_sum/max(n,1):.2f}  stale={stale}  baseline(base-only)={bhit}/{n}")
     print(f"abstain: {abst_ok}/{abst_tot}  diagnostic: {d_tp}/{d_tp+d_fp} (informative only)")
-
-
-def _base_value(r: dict, field: dict) -> str | None:
-    doc = _load(r["docs"][0]["pdf"])
-    res = query(doc, [field], None, deep=False)
-    return ((res["fields"] or {}).get(field["name"]) or {}).get("value")
 
 
 if __name__ == "__main__":

@@ -22,3 +22,16 @@ samples/real/*.pdf
 evals/real_truth_local.py
 # Agent scaffolding (skills, workflows — local tooling, never committed)
 .agents/
+# Private benchmark log (scores, keys, notes — never commit)
+evals/benchmarks_private.md
+evals/_private/
+# Internal notes, plans, audits, gate ledgers — never commit.
+# docs/ is private by default; README.md is the public doc.
+docs/
+evals/exit_gates.md
+plans/
+notes/
+*.private.md
+*_private.*
+# Local cost log (QLERIC_COST_LOG=1)
+COSTS.jsonl

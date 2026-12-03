@@ -19,16 +19,27 @@ _TENS = {"twenty": 20, "thirty": 30, "forty": 40, "fifty": 50,
 
 # Shared duration-matching vocabulary (term_end + renewal_end must agree).
 _NUMS = "|".join(sorted(_NUM_WORDS, key=len, reverse=True)) + r"|\d+"
-_NUM = r"\b((?:" + _NUMS + r"))(?:\s*\(\d+\))?\s*-?\s*(years?|months?|weeks?|days?)\b"
+_NUM = r"\b((?:" + _NUMS + r"))(?:\s*\(\s*(?:\d+|I)\s*\))?\s*-?\s*(years?|months?|weeks?|days?)\b"
 _ORDS = {"first": 1, "second": 2, "third": 3, "fourth": 4, "fifth": 5,
          "sixth": 6, "seventh": 7, "eighth": 8, "ninth": 9, "tenth": 10}
-_GAP_VETO = (r"notic|non-renewal|terminat|cure|breach|prior\s+the\s+end|renew|extend|prolong|"
-             r"additional|further|successor|paid|payable|payment|invoice|at\s+least")
-_SENT_VETO = r"notic|non-renewal|paid|payable|payment|invoice"
+_GAP_VETO = (r"notic|non-renewal|(?<!earlier\s)(?<!sooner\s)(?<!previously\s)terminat|cure|breach|prior\s+the\s+end|renew|extend|prolong|"
+             r"additional|further|successor|paid|payable|payment|invoice|at\s+least|"
+             r"not\s+less\s+than|no\s+less\s+than|no\s+fewer\s+than")
+_SENT_VETO = (r"notic|non-renewal|paid|payable|payment|invoice|thereafter[^.?!]{0,30}(?:automatically\s+extend|renew|automat|successive)|"
+              r"warranty|audit|grace|trial|bill|subscri|rental|revenue|royalt|"
+              r"surviv|press\s+release|publicity|announc|effective\s+time|"
+              r"(?:after|following)\s+the\s+expir")
 _TERMHEAD = (r"(?<!renewal\s)(?<!extended\s)(?<!successor\s)(?:initial\s+term\b|"
              r"term\s+of\s+(?:this|the)\s+agreement\b[^.?!]{0,60}?(?:shall\s+(?:be|have)|\bis\b|means)\b|"
+             r"term\b[^.?!]{0,60}?\bshall\s+(?:be\b|have|begin|commence|continue|end|expire|remain|start)\b|"
+             r"term\b[^.?!]{0,60}?\b(?:will\s+be\b|\bis\b)|term\s*:\s*|"
+             r"period\b[^.?!]{0,40}?\bof\b|"
+             r"remain\s+in\s+effect\b|in\s+effect\b[^.?!]{0,40}?\bfor\b|"
+             r"continue\s+(?:in\s+(?:full\s+force\s+and\s+)?effect\s+)?(?:thereafter\s+)?for\s+(?:(?:a|an)\s+(?:initial\s+)?(?:term|period)\s+of\s+)?|"
+             r"(?:remain|be)\s+valid\s+for\b|have\s+a\s+duration\s+of\b|"
              r"term\s+shall\s+be\b|term\s+is\b|"
              r"remain\s+in\s+full\s+force\s+and\s+effect\b|continue\s+in\s+full\s+force\s+and\s+effect\b)")
+_RENEW_CTX_WORDS = r"renew|successive|evergreen"
 
 def _tidy_period(v: str | None) -> str | None:
 
@@ -84,26 +95,69 @@ def clean_notice(raw: str | None) -> str | None:
         return None
     return _tidy_period(raw)
 
-def term_end(text: str, start_value: str | None, agree_value: str | None = None) -> tuple[str, str] | None:
+def term_end(text: str, start_value: str | None, agree_value: str | None = None,
+             *, return_tier: bool = False) -> tuple[str, str] | tuple[str, str, str] | None:
     """Compute an end date from a term duration + start value.
 
     Returns (value, term span) or None. Shapes: "initial term of N units"
-    (start defaults to the effective value) and "N unit anniversary of
-    [the Effective Date | date hereof]" (start follows the named anchor:
-    effective or agreement value). Only initial-term durations; renewals
-    do not move the expiration truth. Callers must flag output computed.
+    (start defaults to the effective value), generic term/period/effect
+    heads ("term ... is N", "period of N", "remain in effect (for ...)"),
+    "N units after/following/from the Effective [Date]" (effective start),
+    and "N unit anniversary of [the Effective Date | date hereof]" (start
+    follows the named anchor: effective or agreement value). Only
+    initial-term durations; renewals do not move the expiration truth.
+    Vetoes keep notice/cure/payment/warranty/audit windows out of the term.
+    Callers must flag output computed.
     """
     from qleric.primitives import date as _D
     num, gap_veto, sent_veto, termhead = _NUM, _GAP_VETO, _SENT_VETO, _TERMHEAD
-    cands: list[tuple[str, str, str]] = []  # (kind, start, span)
+    # (class, kind, start, span, n, unit): class 0 = term-specific heads
+    # (anniversary, initial/term/effect, N-after-effective); class 1 = bare
+    # "period of" (generic: storage windows, allegation periods, records).
+    # Class 0 tries first in text order, then class 1.
+    cands: list[tuple[int, str, str, str, str, str]] = []
+    _start_tail = r"effective\s+date|commencement\s+date|date\s+hereof|agreement\s+date|date\s+of\s+(?:this|the)\s+agreement|execution"
     for m in _re.finditer(num + r"\s+anniversary\s+of\s+(.{0,60}?)(\.|;|$)", text, _re.IGNORECASE):
         tail = m.group(3)
         if _re.search(gap_veto, m.group(0), _re.I):
             continue
-        if _re.search(r"effective\s+date", tail, _re.I):
-            cands.append(("anniv-eff", start_value or "", m.group(0)))
-        elif _re.search(r"date\s+hereof|execution|signing", tail, _re.I):
-            cands.append(("anniv-agr", agree_value or "", m.group(0)))
+        sent = _sent_span(text, m.start(), m.end())
+        if _re.search(sent_veto, sent, _re.I):
+            continue
+        if _re.search(_start_tail, tail, _re.I):
+            sv = (agree_value or start_value or "") if _re.search(r"date\s+hereof|agreement\s+date|execution", tail, _re.I) else (start_value or agree_value or "")
+            cands.append((0, "anniv-eff", sv, sent, m.group(1), m.group(2)))
+    _ords_pat = "|".join(sorted(_ORDS, key=len, reverse=True))
+    for m in _re.finditer(
+        r"\b(" + _ords_pat + r"|(?:\d{1,2})(?:st|nd|rd|th))(?:\s*\(\s*\d{1,2}(?:st|nd|rd|th)\s*\))?\s+anniversary\s+of\s+(.{0,60}?)(\.|;|$)",
+        text,
+        _re.IGNORECASE,
+    ):
+        tail = m.group(2)
+        if _re.search(gap_veto, m.group(0), _re.I):
+            continue
+        sent = _sent_span(text, m.start(), m.end())
+        if _re.search(sent_veto, sent, _re.I):
+            continue
+        if _re.search(_start_tail, tail, _re.I):
+            tok = m.group(1).lower()
+            n_val = str(_ORDS[tok]) if tok in _ORDS else _re.sub(r"(?:st|nd|rd|th)$", "", tok)
+            sv = (agree_value or start_value or "") if _re.search(r"date\s+hereof|agreement\s+date|execution", tail, _re.I) else (start_value or agree_value or "")
+            cands.append((0, "anniv-ord", sv, sent, n_val, "years"))
+    for m in _re.finditer(
+        r"\b(" + _NUMS + r")-year\s+anniversary\s+of\s+(.{0,60}?)(\.|;|$)",
+        text,
+        _re.IGNORECASE,
+    ):
+        tail = m.group(2)
+        if _re.search(gap_veto, m.group(0), _re.I):
+            continue
+        sent = _sent_span(text, m.start(), m.end())
+        if _re.search(sent_veto, sent, _re.I):
+            continue
+        if _re.search(_start_tail, tail, _re.I):
+            sv = (agree_value or start_value or "") if _re.search(r"date\s+hereof|agreement\s+date|execution", tail, _re.I) else (start_value or agree_value or "")
+            cands.append((0, "anniv-hy", sv, sent, m.group(1), "years"))
     for m in _re.finditer(termhead + r"[^.?!]{0,150}?" + num, text, _re.IGNORECASE):
         if _re.search(gap_veto, m.group(0), _re.I):
             continue
@@ -114,18 +168,195 @@ def term_end(text: str, start_value: str | None, agree_value: str | None = None)
         sent = text[s:nx]
         if _re.search(sent_veto, sent, _re.I):
             continue
-        cands.append(("initial-agr", agree_value or "", sent.strip()))
-        cands.append(("initial-eff", start_value or "", sent.strip()))
-    for kind, start_value, span in cands:
+        if _re.search(_RENEW_CTX_WORDS, text[s:m.start()], _re.I):
+            continue  # renewal context before the head ("automatically renewed
+        # for a period of ..."): a renewal length, not the initial term
+        cls = 1 if _re.match(r"(?i)period\b", m.group(0)) else 0
+        cands.append((cls, "initial-agr", agree_value or "", sent.strip(), m.group(1), m.group(2)))
+        cands.append((cls, "initial-eff", start_value or "", sent.strip(), m.group(1), m.group(2)))
+    for m in _re.finditer(
+        num + r"\s+(?:after|following|from)\s+(?:the\s+)?(effective|commencement|date\s+of\s+execution|date\s+hereof)\b",
+        text, _re.IGNORECASE,
+    ):
+        before = text[max(0, m.start() - 16):m.start()]
+        if _re.search(r"(?i)within\s*$", before):
+            continue  # 'within N units from the Effective' is a deadline, not a term
+        if _re.search(gap_veto, m.group(0), _re.I):
+            continue
+        sent = _sent_span(text, m.start(), m.end())
+        if _re.search(sent_veto, sent, _re.I):
+            continue
+        anchor = m.group(3).lower()
+        sv = (agree_value or start_value or "") if ("execution" in anchor or "hereof" in anchor) else (start_value or agree_value or "")
+        cands.append((0, "after-eff", sv, sent.strip(), m.group(1), m.group(2)))
+    cands.sort(key=lambda c: c[0])  # stable: class 0 first, text order within class
+    for _cls, kind, start_value, span, n0, unit in cands:
         start = _D.parse_date(start_value)
         if not start:
             continue
-        m2 = _re.search(num, span, _re.IGNORECASE)
-        if not m2:
+        is_low = _cls == 1 or (
+            kind == "after-eff"
+            and not (unit.lower().startswith("year") and _re.search(r"(?i)\b(?:agreement|term)\b", span))
+        )
+        tier = "low" if is_low else "high"
+        # A term sentence that also states its end date ("... for one year ...
+        # ending on February 19, 2013") beats arithmetic: prefer the stated
+        # end over start + N (fixes commencement-vs-effective off-by-days).
+        stated = _term_sentence_end(span, start)
+        if stated is not None:
+            return (stated, span.strip(), tier) if return_tier else (stated, span.strip())
+        n = _NUM_WORDS.get(n0.lower(), n0)
+        y, mo, d = _D.add_period(start[0], start[1], start[2], int(n), unit)
+        val = f"{mo}/{d}/{y}"
+        return (val, span.strip(), tier) if return_tier else (val, span.strip())
+    return None
+
+
+_END_WORD = _re.compile(r"(?i)\bend\w*|expir\w*|until|through|terminat\w*\s+on\b")
+_DATE_SHAPE = _re.compile(
+    r"(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|"
+    r"Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?\s+"
+    r"[0-9]{1,2}(?:st|nd|rd|th)?,\s*(?:19|20)[0-9]{2}|"
+    r"(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|"
+    r"Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?\s+"
+    r"[0-9]{1,2}(?:st|nd|rd|th)?\s+(?:19|20)[0-9]{2}|"
+    r"\b[0-9]{1,2}(?:st|nd|rd|th)?\s+(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|"
+    r"Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?\s*,?\s*(?:19|20)[0-9]{2}\b|"
+    r"\b(?:0?[1-9]|1[0-2])[/\-.][0-9]{1,2}[/\-.](?:\d{2}|(?:19|20)\d{2})\b|"
+    r"\b(?:19|20)\d{2}-(?:0?[1-9]|1[0-2])-(?:0?[1-9]|[12][0-9]|3[01])\b")
+
+
+def stated_end(text: str, start_value: str | None = None,
+               agree_value: str | None = None,
+               *, return_tier: bool = False) -> tuple[str, str] | tuple[str, str, str] | None:
+    """Explicit stated end date inside a term/expiration sentence, or None."""
+    from qleric.primitives import date as _D
+    refs = []
+    for r in (start_value, agree_value):
+        if not r:
             continue
-        n = _NUM_WORDS.get(m2.group(1).lower(), m2.group(1))
-        y, mo, d = _D.add_period(start[0], start[1], start[2], int(n), m2.group(2))
-        return (f"{mo}/{d}/{y}", span.strip())
+        p = _D.parse_date(r)
+        if p is not None:
+            refs.append(p)
+    min_ref = max(refs) if refs else None
+    pats = [
+        (True, _re.compile(
+            r"(?i)\b(?:expire[sd]?|terminat(?:e[sd]?|ing)|end(?:s|ing)?|conclud(?:e[sd]?|ing)|extended)"
+            r"\s+(?:on\s+|to\s+|through\s+|until\s+|as\s+of\s+|the\s+later\s+of\s+(?:\([i1a]\)\s+)?)?"
+            r"(" + _DATE_SHAPE.pattern + r")"
+        )),
+        (False, _re.compile(
+            r"(?i)\b(?:term|valid\s+for|in\s+(?:full\s+force\s+and\s+)?effect)\b"
+            r"[^.?!\n]{0,80}?\b(?:through|until|to)\s+(" + _DATE_SHAPE.pattern + r")"
+        )),
+    ]
+    for is_verb, pat in pats:
+        for m in pat.finditer(text):
+            sent = _sent_span(text, m.start(), m.end())
+            if _re.search(_SENT_VETO, sent, _re.I):
+                continue
+            if not m.group(0).lower().startswith("extended") and _re.search(
+                r"(?i)\b(?:renew\w*|extension\s+term|subsequent\s+term)\b", sent
+            ):
+                continue
+            p = _D.parse_date(m.group(1))
+            if p is None:
+                continue
+            if min_ref is not None and p <= min_ref:
+                continue
+            val = f"{p[1]}/{p[2]}/{p[0]}"
+            if not return_tier:
+                return (val, sent.strip())
+            tier = (
+                "high"
+                if _re.search(r"(?i)\b(?:agreement|initial\s+term|the\s+term|this\s+term)\b", sent)
+                else "low"
+            )
+            return (val, sent.strip(), tier)
+    return None
+
+
+def _term_sentence_end(span: str, start: tuple[int, int, int]) -> str | None:
+    """Explicit end date inside a term sentence, or None.
+
+    Only dates after the start in an end-word context ("ending on ...",
+    "... until December 31, 2020") count; bare signature/witness dates in
+    the same sentence stay arithmetic. Returns M/D/YYYY or None.
+    """
+    from qleric.primitives import date as _D
+    if not _END_WORD.search(span):
+        return None
+    best = None
+    for m in _DATE_SHAPE.finditer(span):
+        try:
+            p = _D.parse_date(m.group(0))
+        except Exception:
+            continue
+        if p is not None and p > start and (best is None or p > best):
+            best = p
+    if best is None:
+        return None
+    return f"{best[1]}/{best[2]}/{best[0]}"
+
+
+_INDEF = [
+    r"(?:remain|continue)[^.?!;]{0,60}?in\s+effect\b[^.?!;]{0,120}?\buntil\s+(?:it\s+is\s+)?terminat",
+    r"\b(?:shall|will)\s+continue\b[^.?!;]{0,60}?\buntil\s+(?:it\s+is\s+)?terminat",
+    r"\bin\s+perpetuity\b|\bperpetually\b",
+    r"\bindefinite\b[^.?!;]{0,40}?\b(?:term|period)\b|\b(?:term|period)\b[^.?!;]{0,40}?\bindefinite\b",
+    r"continue\s+indefinitely\b",
+    r"\bshall\s+not\s+be\s+terminable\b",
+    r"\bno\s+(?:fixed\s+|definite\s+)?(?:expir\w*|end\s+date|termination\s+date)\b",
+    r"\bwithout\s+(?:a\s+fixed\s+|fixed\s+|definite\s+)?(?:end|expir\w*|term\b)",
+    r"\bevergreen\b",
+]
+_PERP_LIC = _re.compile(
+    r"(?i)(?:perpetu\w*\s+(?:[\w,\-]+\s+){0,3}licen[cs]e\b|licen[cs]e\s+(?:grant|rights)\s+(?:are|is|shall\s+be)\s+perpetu\w*)"
+)
+
+
+def indefinite_term(text: str, *start_values: str | None) -> tuple[str, str] | None:
+    """An agreement term with no fixed end ("continue in effect until
+    terminated", "indefinite term", "evergreen", "in perpetuity") derives `perpetual`.
+
+    Fallback only: callers try numeric `term_end` first. Dates <= max(start_values)
+    are start/effective dates and do not veto; future end dates do.
+    Returns ("perpetual", span) or None. Callers must flag output computed.
+    """
+    from qleric.primitives import date as _D
+    refs = []
+    for s in start_values:
+        if not s:
+            continue
+        p = _D.parse_date(s)
+        if p is not None:
+            refs.append(p)
+    max_ref = max(refs) if refs else None
+    for pat in _INDEF:
+        for m in _re.finditer(pat, text, _re.IGNORECASE):
+            span = _sent_span(text, m.start(), m.end())
+            if _PERP_LIC.search(span):
+                continue
+            has_end_date = False
+            for x in _DATE_SHAPE.finditer(span):
+                try:
+                    p = _D.parse_date(x.group(0))
+                except Exception:
+                    p = None
+                if p is None:
+                    continue
+                if max_ref is not None:
+                    if p > max_ref:
+                        has_end_date = True
+                        break
+                else:
+                    pre = span[max(0, x.start() - 25):x.start()]
+                    if _re.search(r"(?i)(?:until|through|ending|expir\w*|terminat\w*\s+on)\s*$", pre):
+                        has_end_date = True
+                        break
+            if has_end_date:
+                continue
+            return ("perpetual", span.strip())
     return None
 
 def _sent_span(text: str, s: int, e: int) -> str:

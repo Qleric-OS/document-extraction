@@ -74,7 +74,9 @@ def match(name: str, got: str | None, exp) -> bool | None:
             return v
         got, exp = _datecanon(got), _datecanon(str(exp))
         fmts = ("%Y-%m-%d", "%d.%m.%Y", "%m/%d/%Y", "%d/%m/%Y",
-                "%m/%d/%y", "%d.%m.%y", "%B %d, %Y", "%b %d, %Y")
+                "%m/%d/%y", "%d.%m.%y", "%m-%d-%Y", "%m-%d-%y",
+                "%d-%m-%Y", "%d-%m-%y", "%B %d, %Y", "%b %d, %Y",
+                "%d %B %Y", "%d %b %Y")
         for fmt in fmts:
             try:
                 g = _dt.datetime.strptime(got.strip(), fmt)
@@ -115,9 +117,10 @@ def run(corpus: str, deep: bool = False, limit: int = 0) -> dict:
     per_field: dict[str, dict[str, int]] = {}
     false_grounds: list[str] = []
 
-    def bump(field: str, key: str):
+    def bump(field: str, key: str, strategy: str | None = None):
         d = per_field.setdefault(field, {"hit": 0, "total": 0, "grounded": 0,
-                                         "miss": 0, "false_ground": 0})
+                                         "miss": 0, "false_ground": 0,
+                                         "strategy": strategy or "local"})
         d[key] += 1
 
     n = 0
@@ -131,15 +134,17 @@ def run(corpus: str, deep: bool = False, limit: int = 0) -> dict:
             with open(_pdf_path(base, case["pdf"]), "rb") as pf:
                 data = pf.read()
             try:
-                res = query(parse(data, "pdf"), pack, data, deep=deep)
+                doc = parse(data, "pdf")
+                res = query(doc, pack, data, deep=deep)
             except Exception as e:
                 print(f"  {case['id']}: ERROR {e}")
                 continue
             fields = res["fields"]
             exp = case["expected"]
-            doc_text = parse(data, "pdf").full_text
+            doc_text = doc.full_text
             for fld in pack:
                 name = fld["name"]
+                strat = fld.get("strategy", "llm")
                 if name in SKIP_LLM_ONLY or name.startswith("_"):
                     continue
                 if case["pack"] == "resume" and name in ("experience", "education"):
@@ -147,10 +152,10 @@ def run(corpus: str, deep: bool = False, limit: int = 0) -> dict:
                     got_val = (fields.get(name) or {}).get("value") or ""
                     hit_ok = any(norm(b) in norm(got_val)
                                  for bl in bodies.values() for b in (bl if isinstance(bl, list) else [bl]))
-                    bump(f"resume.{name}", "total")
-                    bump(f"resume.{name}", "hit" if hit_ok else "miss")
+                    bump(f"resume.{name}", "total", strat)
+                    bump(f"resume.{name}", "hit" if hit_ok else "miss", strat)
                     if hit_ok and (fields.get(name) or {}).get("grounded"):
-                        bump(f"resume.{name}", "grounded")
+                        bump(f"resume.{name}", "grounded", strat)
                     continue
                 if case["pack"] == "pii":
                     got_m = sorted((fields.get(name) or {}).get("matches") or [])
@@ -158,36 +163,38 @@ def run(corpus: str, deep: bool = False, limit: int = 0) -> dict:
                     key = f"pii.{name}"
                     if not exp_m and not got_m:
                         continue  # correctly absent: not gradeable as hit
-                    bump(key, "total")
+                    bump(key, "total", strat)
                     if got_m == exp_m:
-                        bump(key, "hit")
+                        bump(key, "hit", strat)
                         if (fields.get(name) or {}).get("grounded"):
-                            bump(key, "grounded")
+                            bump(key, "grounded", strat)
                     else:
-                        bump(key, "miss")
+                        bump(key, "miss", strat)
                     continue
                 key = f"{case['pack']}.{name}"
                 got = fields.get(name) or {}
                 m = match(name, got.get("value"), exp.get(name))
                 if m is None:
                     continue  # no truth: ungradeable, don't count
-                bump(key, "total")
+                bump(key, "total", strat)
                 if m:
-                    bump(key, "hit")
+                    bump(key, "hit", strat)
                     if got.get("grounded"):
-                        bump(key, "grounded")
+                        bump(key, "grounded", strat)
                         vb = got.get("verbatim") or ""
                         if vb and norm(vb) not in norm(doc_text):
-                            bump(key, "false_ground")
+                            bump(key, "false_ground", strat)
                             false_grounds.append(f"{case['id']}.{name}")
                 else:
-                    bump(key, "miss")
+                    bump(key, "miss", strat)
     return {"cases": n, "deep": deep, "per_field": per_field, "false_grounds": false_grounds}
 
 
 def report(r: dict) -> str:
     lines = [f"cases={r['cases']} deep={r['deep']}"]
     th = tt = tg = 0
+    lh = lt = lg = 0
+    llm_miss = llm_tot = llm_hit = 0
     for name in sorted(r["per_field"]):
         d = r["per_field"][name]
         acc = d["hit"] / max(d["total"], 1)
@@ -197,7 +204,21 @@ def report(r: dict) -> str:
         th += d["hit"]
         tt += d["total"]
         tg += d["grounded"]
+        if d.get("strategy") == "llm":
+            llm_hit += d["hit"]
+            llm_miss += d["miss"]
+            llm_tot += d["total"]
+        else:
+            lh += d["hit"]
+            lt += d["total"]
+            lg += d["grounded"]
     lines.append(f"TOTAL acc={th/max(tt,1):.2f} ({th}/{tt}) grounded={tg}/{th}")
+    if r["deep"]:
+        lines.append(f"LOCAL acc={lh/max(lt,1):.2f} ({lh}/{lt}) grounded={lg}/{lh}  "
+                     f"LLM acc={llm_hit/max(llm_tot,1):.2f} ({llm_hit}/{llm_tot})")
+    else:
+        lines.append(f"LOCAL acc={lh/max(lt,1):.2f} ({lh}/{lt}) grounded={lg}/{lh}  "
+                     f"llm_abstain_keyless={llm_miss}/{llm_tot}")
     if r["false_grounds"]:
         lines.append("FALSE GROUNDS: " + ", ".join(r["false_grounds"][:10]))
     return "\n".join(lines)

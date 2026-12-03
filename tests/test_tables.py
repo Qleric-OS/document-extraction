@@ -126,8 +126,9 @@ class TestTableItems(unittest.TestCase):
     def test_pack_columns_cover_synonyms(self):
         from qleric.packs import INVOICE_FIELDS
         f = next(f for f in INVOICE_FIELDS if f["name"] == "line_items")
+        syns = [s for v in f["columns"].values() for s in v]
         for c in ["item", "details", "rate", "amt"]:
-            self.assertIn(c, f["columns"])
+            self.assertIn(c, syns)
 
     def test_synonym_headers_map_fully(self):
         cols = ["description", "item", "details", "qty", "quantity",
@@ -154,7 +155,8 @@ class TestTableItems(unittest.TestCase):
                                      ["Tax (8%)", "", "", "$16"],
                                      ["Total Due", "", "", "$216"]],
                              cells=[[0, 1, 2, 3]] * 4))
-        items = _table_items(doc, {"name": "x", "columns": ["description", "qty", "price", "amount"]})
+        items = _table_items(doc, {"name": "x", "columns": ["description", "qty", "price", "amount"],
+                                   "footer_re": r"(?i)\b(?:tax|vat)\b"})
         self.assertEqual([i["description"] for i in items], ["Widget A"])
 
     def test_full_row_with_total_name_kept(self):
@@ -194,14 +196,14 @@ class TestTableItems(unittest.TestCase):
     def test_pack_covers_units(self):
         from qleric.packs import INVOICE_FIELDS
         f = next(f for f in INVOICE_FIELDS if f["name"] == "line_items")
-        self.assertIn("units", f["columns"])
-        self.assertIn("units", f["label_columns"])
+        self.assertIn("units", f["columns"]["qty"])
+        self.assertIn("qty", f["label_columns"])
 
     def test_pack_covers_article(self):
         from qleric.packs import INVOICE_FIELDS
         f = next(f for f in INVOICE_FIELDS if f["name"] == "line_items")
-        self.assertIn("article", f["columns"])
-        self.assertIn("article", f["label_columns"])
+        self.assertIn("article", f["columns"]["description"])
+        self.assertIn("description", f["label_columns"])
 
     def test_article_header_maps_fully(self):
         cols = ["description", "item", "details", "article", "qty", "quantity", "units",
@@ -236,13 +238,16 @@ class TestTableItems(unittest.TestCase):
              "label_columns": ["description", "item", "details", "units"]}
         items = _table_items(doc, f)
         self.assertEqual(len(items), 1)
-    def test_nameless_row_with_footer_word_skipped(self):
-        # No item-name columns mapped, summary vocabulary in the row: footer.
+    def test_named_row_with_footer_word_in_value_kept(self):
+        # Pack-named row (units="50") whose amount mentions Tax: a real item,
+        # not a footer. Structural rule matches summary labels only, and the
+        # label here is "50". Supersedes the old bare-substring veto.
         doc = doc_with(Table(page_number=1, headers=["Service", "Units", "Unit price", "Amount"],
                              rows=[["", "50", "$0.02", "Tax $1.00"]], cells=[[0, 1, 2, 3]]))
         f = {"name": "x", "columns": ["description", "units", "price", "amount"],
              "label_columns": ["units"]}
-        self.assertEqual(_table_items(doc, f), [])
+        (item,) = _table_items(doc, f)
+        self.assertEqual(item["units"], "50")
 
     def test_named_partial_row_with_footer_word_kept(self):
         # A real partial item that happens to mention tax: name + 3 values survive.
@@ -288,6 +293,136 @@ class TestTableItems(unittest.TestCase):
         self.assertEqual(item["qty"], "")
         self.assertEqual(item["price"], "1")
         self.assertEqual(item["amount"], "$5")
+    def test_structural_footer_keeps_named_tax_item(self):
+        # RL red pair: "Income tax benefit" is a named data row, not a footer.
+        # Bare-tax substring + hardcoded triple used to kill it.
+        f = {"name": "x", "columns": ["account", "2011", "2010"],
+             "label_columns": ["account"]}
+        doc = doc_with(Table(page_number=1, headers=["Account", "2011", "2010"],
+                             rows=[["Income tax benefit", "$(25.7)", "$ (21.8)"]],
+                             cells=[[0, 1, 2]]))
+        (item,) = _table_items(doc, f)
+        self.assertEqual(item["account"], "Income tax benefit")
+
+    def test_name_cols_replace_hardcoded_triple(self):
+        # Pack label outside ("description", "item", "details") still names a row.
+        f = {"name": "x", "columns": ["article", "qty", "price"],
+             "label_columns": ["article"]}
+        doc = doc_with(Table(page_number=1, headers=["Article", "Qty", "Tax total"],
+                             rows=[["Tax schedule X", "2", "$9"]], cells=[[0, 1, 2]]))
+        (item,) = _table_items(doc, f)
+        self.assertEqual(item["article"], "Tax schedule X")
+
+    def test_sparse_summary_row_dropped_full_total_kept(self):
+        # Sparse Subtotal/Tax/Total Due drop; full TOTAL row stays (grounded cells).
+        f = {"name": "x", "columns": ["account", "2021", "2022", "2023"],
+             "label_columns": ["account"], "footer_re": r"(?i)\b(?:tax|vat)\b"}
+        doc = doc_with(Table(page_number=1, headers=["Account", "2021", "2022", "2023"],
+                             rows=[["Subtotal", "", "", "$200"],
+                                     ["Tax (8%)", "", "", "$16"],
+                                     ["TOTAL", "$1", "$2", "$3"]],
+                             cells=[[0, 1, 2, 3]] * 3))
+        items = _table_items(doc, f)
+        self.assertEqual([i["account"] for i in items], ["TOTAL"])
+
+    def test_section_subheader_skipped_without_halting(self):
+        # ETR red pair: label-only section headers are not items; later rows flow.
+        f = {"name": "x", "columns": ["account", "2011", "2010"],
+             "label_columns": ["account"]}
+        doc = doc_with(Table(page_number=1, headers=["Account", "2011", "2010"],
+                             rows=[["OPERATING EXPENSES", "", ""],
+                                     ["Electric", "$5", "$6"],
+                                     ["EARNINGS APPLICABLE TO", "", ""],
+                                     ["COMMON STOCK", "$7", "$8"]],
+                             cells=[[0, 1, 2]] * 4))
+        items = _table_items(doc, f)
+        self.assertEqual([i["account"] for i in items], ["Electric", "COMMON STOCK"])
+
+    def test_source_caption_row_dropped(self):
+        # Musclepharm red pair: trailing "Source:" captions are filing furniture.
+        f = {"name": "x", "columns": ["account", "amt"],
+             "label_columns": ["account"]}
+        doc = doc_with(Table(page_number=1, headers=["Account", "Amt"],
+                             rows=[["Royalty schedule", "$5"],
+                                     ["Source: Company filings", ""]],
+                             cells=[[0, 1]] * 2))
+        items = _table_items(doc, f)
+        self.assertEqual([i["account"] for i in items], ["Royalty schedule"])
+    def test_year_cells_are_not_data(self):
+        # PEP shape: a year-only row ("2017 2016 2015") is a header, not data,
+        # so it fuses instead of blocking the header block. Whole-cell and
+        # embedded year tokens alike carry no data signal.
+        from qleric.tables.tables import _is_data_row
+        self.assertFalse(_is_data_row(["U.S.", "2017", "2016"]))
+        self.assertFalse(_is_data_row(["2015", "N/A"]))
+        self.assertFalse(_is_data_row(["Sep. 30, 2014 (1)"]))
+        self.assertTrue(_is_data_row(["Vesting", "1 1"]))
+        self.assertTrue(_is_data_row(["Service", "$9.99"]))
+
+    def test_year_column_labels_positionally(self):
+        # ALLE shape: years down the first column are row labels, not periods.
+        f = {"name": "x", "series": True,
+             "columns": {"label": ["account", "range"]},
+             "label_columns": ["label"]}
+        doc = doc_with(Table(page_number=1, headers=["", "First Quarter", "Second Quarter"],
+                             rows=[["2015", "22%", "25%"],
+                                     ["2014", "22%", "26%"]], cells=[[0, 1, 2]] * 2))
+        items = _table_items(doc, f)
+        self.assertEqual([i["label"] for i in items], ["2015", "2014"])
+
+    def test_range_header_names_label_column(self):
+        # SNPS shape: a "Range of Exercise Prices" first column holds bucket
+        # labels even though the cells read as money ranges.
+        f = {"name": "x", "series": True,
+             "columns": {"label": ["account", "range"], "price": ["price"]},
+             "label_columns": ["label"]}
+        doc = doc_with(Table(page_number=1, headers=["Range of Exercise", "Price"],
+                             rows=[["$ 4.95 - $17.64", "$16.15"]], cells=[[0, 1]]))
+        (item,) = _table_items(doc, f)
+        self.assertEqual(item["label"], "$ 4.95 - $17.64")
+        self.assertEqual(item["price"], "$16.15")
+
+    def test_coupon_label_accepted_positionally(self):
+        # HWM shape: coupon labels ("5.55% Notes") read as money but anchor
+        # rows; lettered, unanchored col0 is the label, not a measure.
+        f = {"name": "x", "series": True,
+             "columns": {"label": ["account"]},
+             "label_columns": ["label"]}
+        doc = doc_with(Table(page_number=1, headers=["December 31,", "2016", "2015"],
+                             rows=[["5.55% Notes, due 2017", "$ -", "$ 750"]],
+                             cells=[[0, 1, 2]]))
+        (item,) = _table_items(doc, f)
+        self.assertEqual(item["label"], "5.55% Notes, due 2017")
+
+    def test_currency_code_counts_as_money(self):
+        # Corpus EUR/GBP formats carry no symbol; ISO codes are money too.
+        from qleric.tables.tables import _money_frac
+        self.assertGreaterEqual(_money_frac(["EUR 12.75", "EUR 310.00"]), 0.5)
+        self.assertGreaterEqual(_money_frac(["GBP 1,040.00"]), 0.5)
+        self.assertEqual(_money_frac(["8-K", "S-8"]), 0.0)
+
+    def test_item_table_needs_money_column(self):
+        # AMAT shape: "rate" ⊂ "Incorporated" is a substring coincidence; with
+        # no money column behind the match the table is not an item table.
+        f = {"name": "x", "columns": ["description", "rate"],
+             "label_columns": ["description"]}
+        doc = doc_with(Table(page_number=1, headers=["Description", "Incorporated"],
+                             rows=[["Bonus Plan", "8-K"]], cells=[[0, 1]]))
+        self.assertEqual(_table_items(doc, f), [])
+    def test_bare_placeholder_row_dropped(self):
+        # Musclepharm p29 shape: a blank form line (label + lone "$") is an
+        # unfilled field, not an item. Digits make data, not symbols alone.
+        f = {"name": "x", "columns": ["label", "amount"],
+             "label_columns": ["label"]}
+        doc = doc_with(Table(page_number=1, headers=["Label", "Amount"],
+                             rows=[["Balance Due This Quarter:", "$"],
+                                     ["Contract Year One:", "$1,500,000"]],
+                             cells=[[0, 1]] * 2))
+        items = _table_items(doc, f)
+        self.assertEqual([i["label"] for i in items], ["Contract Year One:"])
+
+
+
 
 
 class TestDomainSplit(unittest.TestCase):
@@ -299,7 +434,9 @@ class TestDomainSplit(unittest.TestCase):
     """
     MECH = ["qleric/tables", "qleric/span", "qleric/normalize"]
     DOMAIN_WORDS = ["invoice", "seller", "buyer", "vendor", "receipt",
-                    "sku", "paypal", "stripe", "resume", "pii", "contract"]
+                    "sku", "paypal", "stripe", "resume", "pii", "contract",
+                    "effective", "expir", "terminat", "10-k", "10-q", "edgar",
+                    "governing", "warranties", "royalt", "vat", "renewal", "perpetu"]
 
     def test_no_domain_imports(self):
         import subprocess

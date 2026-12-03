@@ -24,3 +24,8 @@ FIELDS = [
      "pattern": pattern}
     for name, pattern in PATTERNS
 ]
+# Phone runs last and skips spans already claimed by ssn/card/iban. Core owns
+# no pack import: the exclusion travels on the field via exclude_fields.
+for _f in FIELDS:
+    if _f["name"] == "phone":
+        _f["exclude_fields"] = ["ssn", "credit_card", "iban"]

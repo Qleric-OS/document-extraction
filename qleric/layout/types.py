@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Callable
 
 
 # Section-discovery defaults (same values as local.TUNE today; owned here so
@@ -26,7 +27,5 @@ class FieldAnchors:
     exclude: str | None = None
     threshold: float | None = None
     member: str | None = None
-    qualify: str | None = None
-    qualify_strong: str | None = None
-    disqualify: str | None = None
+    qualify: str | Callable[[str], bool] | None = None
     reassemble: bool = True

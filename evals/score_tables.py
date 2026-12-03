@@ -5,9 +5,8 @@ four golden invoices. Keyless, no LLM.
 - invoice / invoice_messy: header-only in the text layer, must return null
   (correct abstention, not a miss).
 
-Row keys are synonym-tolerant (description|item|details, qty|quantity,
-price|rate, amount|total|amt): output keys vary by matched header today.
-Canonicalizing keys is a separate slice.
+- Row keys are canonical (description/qty/price/amount): the dispatcher emits
+  one key per canonical group.
 
 Usage: PYTHONPATH=. python3 evals/score_tables.py; exit 0 iff all four pass.
 """
@@ -21,11 +20,8 @@ from qleric import parse, query  # noqa: E402
 from qleric.packs import INVOICE_FIELDS  # noqa: E402
 
 def key(row: dict) -> tuple:
-    desc = row.get("description") or row.get("item") or row.get("details")
-    qty = row.get("qty") or row.get("quantity")
-    price = row.get("price") or row.get("rate")
-    amt = row.get("amount") or row.get("total") or row.get("amt")
-    return (desc, qty, price, amt)
+    return (row.get("description"), row.get("qty"),
+            row.get("price"), row.get("amount"))
 
 LF = [f for f in INVOICE_FIELDS if f["name"] == "line_items"]
 

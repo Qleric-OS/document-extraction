@@ -6,7 +6,8 @@ from __future__ import annotations
 
 import unittest
 
-from qleric.retrieval import _clean_filing_lines, _targeted_context
+from qleric.packs.contract import clean_filing_lines as _clean_filing_lines
+from qleric.retrieval import _targeted_context
 from qleric.documents import Document, Page
 
 
@@ -28,6 +29,16 @@ class TestCleaner(unittest.TestCase):
         ctx, _ = _targeted_context(
             doc_of(t), [{"name": "renewal_term", "retrieve": ["renewal"]}],
             clean=lambda s: "\n".join(ln for ln in s.splitlines() if "MARKER" not in ln))
+        self.assertNotIn("MARKER", ctx)
+        self.assertIn("renewal clause", ctx)
+
+    def test_field_clean_context_hook_applied(self):
+        t = "MARKER drop me\nKeep this renewal clause please."
+        ctx, _ = _targeted_context(
+            doc_of(t),
+            [{"name": "renewal_term", "retrieve": ["renewal"],
+              "clean_context": lambda s: "\n".join(ln for ln in s.splitlines() if "MARKER" not in ln)}],
+        )
         self.assertNotIn("MARKER", ctx)
         self.assertIn("renewal clause", ctx)
 

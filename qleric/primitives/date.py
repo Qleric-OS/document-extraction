@@ -28,7 +28,9 @@ def parse_date(s: str | None) -> tuple[int, int, int] | None:
     v = _re.sub(r"(\d{1,2})(st|nd|rd|th)\b", r"\1", v)
     v = _re.sub(r",\s*(\d)", r", \1", v)
     for fmt in ("%Y-%m-%d", "%d.%m.%Y", "%m/%d/%Y", "%d/%m/%Y",
-                "%m/%d/%y", "%d.%m.%y", "%B %d, %Y", "%b %d, %Y"):
+                "%m/%d/%y", "%d.%m.%y", "%m-%d-%Y", "%m-%d-%y",
+                "%d-%m-%Y", "%d-%m-%y", "%B %d, %Y", "%b %d, %Y",
+                "%d %B %Y", "%d %b %Y"):
         try:
             g = _dt.datetime.strptime(v.strip(), fmt)
             return (g.year, g.month, g.day)
@@ -42,6 +44,14 @@ def parse_date(s: str | None) -> tuple[int, int, int] | None:
         except ValueError:
             return None
         return (int(m.group(3)), mon, int(m.group(2)))
+    m2 = _re.match(r"(?i)(\d{1,2})\s+([A-Za-z]+)\.?\s*,?\s*(\d{4})$", v.strip())
+    if m2 and (m2.group(2).lower() in _MONTHS or m2.group(2).lower() in _ABBR):
+        mon = _MONTHS.get(m2.group(2).lower(), _ABBR.get(m2.group(2).lower()))
+        try:
+            _dt.date(int(m2.group(3)), mon, min(int(m2.group(1)), 28))
+        except ValueError:
+            return None
+        return (int(m2.group(3)), mon, int(m2.group(1)))
     return None
 
 

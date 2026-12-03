@@ -11,6 +11,16 @@ class Table:
     headers: list[str] = field(default_factory=list)
     rows: list[list[str]] = field(default_factory=list)
     cells: list[list[list[float]]] = field(default_factory=list)  # per-row cell rects
+    header_cells: list[list[float]] = field(default_factory=list)  # row-0 header rects
+
+
+@dataclass(frozen=True)
+class TextBlock:
+    text: str
+    bbox: tuple[float, float, float, float]
+    font_size: float = 0.0
+    bold: bool = False
+    line_no: int = 0
 
 
 @dataclass(frozen=True)
@@ -19,6 +29,7 @@ class Page:
     text: str
     sparse: bool = False  # cover/toc page: little text, skip for spans
     ocr: bool = False  # true when text comes from OCR fallback
+    blocks: tuple[TextBlock, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -45,13 +56,17 @@ class Document:
     @property
     def body_text(self) -> str:
         """Body text: non-sparse pages, boilerplate lines removed."""
-        skip = self.boilerplate_lines
-        out = []
-        for p in self.pages:
-            if p.sparse:
-                continue
-            out += [ln for ln in p.text.splitlines() if ln.strip() not in skip]
-        return "\n".join(out)
+        cached = self.__dict__.get("_body_text_cache")
+        if cached is None:
+            skip = self.boilerplate_lines
+            out = []
+            for p in self.pages:
+                if p.sparse:
+                    continue
+                out += [ln for ln in p.text.splitlines() if ln.strip() not in skip]
+            cached = "\n".join(out)
+            self.__dict__["_body_text_cache"] = cached
+        return cached
 
 
 def _boilerplate(doc: Document, min_pages: int = 3) -> set[str]:

@@ -47,9 +47,7 @@ def total() -> dict:
 # Starting estimates, NOT provider quotes: update from invoices as providers change.
 # Unknown models intentionally cost $0 (unpriced, never guessed).
 PRICES = {
-    "gpt-4o-mini": (0.15, 0.60),
     "gpt-6-luna": (0.10, 0.50),
-    "gpt-6.1-sol": (2.00, 10.00),
     "gpt-6.2-sol": (2.00, 10.00),
     "gpt-6-sol": (2.00, 10.00),
     "gpt-6-astra": (10.00, 50.00),

@@ -12,6 +12,9 @@ from __future__ import annotations
 
 import functools
 import re as _re
+from qleric.layout.sentences import _sentences
+from qleric.primitives import date as _D
+from qleric.primitives import period as _P
 from qleric.primitives.entity import _ed1, is_proper_noun_phrase
 from qleric.primitives.period import clean_renewal, clean_notice
 from qleric.primitives.obligation import (
@@ -23,6 +26,38 @@ from qleric.primitives.obligation import (
     clean_termination,
     verdict_for,
 )
+
+_FILING_SRC = _re.compile(r"(?i)^\s*source\s*:.*\b(10-K|10-Q|8-K|S-1|20-F|485BPOS)\b.*$")
+_EDGAR_STAMP = _re.compile(r"\d{1,2}/\d{1,2}/\d{2,4},\s+\d{1,2}:\d{2}\s+[AP]M\s+Document\s+\S+")
+
+
+def clean_filing_lines(t: str) -> str:
+    """Strip SEC/CUAD filing metadata source lines."""
+    return "\n".join(ln for ln in t.splitlines() if not _FILING_SRC.match(ln))
+
+
+def clean_edgar_stamp(t: str) -> str:
+    """Strip print-to-PDF running EDGAR header stamps."""
+    return _EDGAR_STAMP.sub("", t)
+
+
+def clean_sec_context(t: str) -> str:
+    """Strip both SEC filing source lines and EDGAR running stamps."""
+    return clean_filing_lines(clean_edgar_stamp(t))
+
+
+def _has_termination_grant(val: str) -> bool:
+    """A granting sentence names termination + a convenience marker, no disqualifier."""
+    for s in _sentences(val):
+        if not _re.search(r"terminat\w*", s, _re.IGNORECASE):
+            continue
+        marked = _re.search(P5_STRONG, s, _re.IGNORECASE) or _re.search(P5_WEAK, s, _re.IGNORECASE)
+        if not marked:
+            continue
+        if _re.search(P5_DISQUALIFY, s, _re.IGNORECASE):
+            continue
+        return True
+    return False
 
 # Multi-word jurisdictions from CUAD truth (not guessed). Used by
 # clean_jurisdiction() to keep "England and Wales" whole and cut
@@ -173,31 +208,203 @@ def _clean_cap(raw: str | None) -> str | None:
     return _cap_verdict(raw)
 
 
+_CAP_SUBJECT = _re.compile(r"(?i)\b(?:liab\w*|cap)\b")
+
+
+def _cap_fallback(text: str) -> str | None:
+    """Unheaded fallback: standard P5 unheaded first, else explicit cap-delta sentences."""
+    hit = P5_find_unheaded(text, category="cap_on_liability")
+    if hit:
+        return hit
+    for sent in _sentences(text):
+        if _CAP_SUBJECT.search(sent) and _CAP_DELTA.search(sent):
+            return sent
+    return None
+
+
+_MONTH_RE = r"(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)"
+_D_BOUND = r"(?<![\d/\-][0-9])"
+_D_BOUND_DOT = r"(?<![\d/\-.][0-9])"
+_AGREE_DATE = (
+    r"("
+    r"[0-9](?:"
+    + _D_BOUND + r"(?:(?<=0)[1-9]|(?<=1)[0-2]|(?<=[1-9]))[/\-.][0-9]{1,2}[/\-.](?:\d{2}|(?:19|20)\d{2})(?![\d/\-])"
+    r"|[0-9]?(?:st|nd|rd|th)?\s+" + _MONTH_RE + r"\.?\s*,?\s*(?:19|20)[0-9]{2}"
+    r"|[0-9]?(?:st|nd|rd|th) day of " + _MONTH_RE + r"\.?\,?\s*(?:19|20)[0-9]{2}"
+    r"|" + _D_BOUND + r"(?:(?<=1)9|(?<=2)0)\d{2}-(?:0?[1-9]|1[0-2])-(?:0?[1-9]|[12][0-9]|3[01])(?![\d/\-])"
+    r"|" + _D_BOUND_DOT + r"(?:(?<=1)[3-9]|(?<=2)[0-9]|(?<=3)[01])[/\-.](?:0?[1-9]|1[0-2])[/\-.](?:\d{2}|(?:19|20)\d{2})(?![\d/\-])"
+    r")"
+    r"|" + _MONTH_RE + r"\.? [0-9]{1,2}(?:st|nd|rd|th)?\s*,?\s*(?:19|20)[0-9]{2}"
+    r")"
+)
+# Recital-mining windows for single-field expiration queries (core carries no
+# pack import: the patterns travel on the field via start_mine, tried in
+# order, most precise first).
+_START_MINE = [{"window": r"(?i)(?:entered into|dated|effective)\s+as\s+of\b.{0,80}",
+               "pattern": _AGREE_DATE},
+              {"window": r".{0,80}\(\s*(?:the\s+)?\"Effective Date\"\s*\)",
+               "pattern": _AGREE_DATE},
+              {"window": r"(?i)effective\s+date\s*:?\s*.{0,60}",
+               "pattern": _AGREE_DATE},
+              {"window": r".{0,100}\bby\s+and\s+between\b",
+               "pattern": _AGREE_DATE},
+              {"window": r"(?i)made\s+between\b.{0,80}",
+               "pattern": _AGREE_DATE}]
+
+_PERPETUAL_VETO = _re.compile(
+    r"(?i)(?:perpetu\w*\s+(?:[\w,\-]+\s+){0,3}licen[cs]e\b|licen[cs]e\s+(?:grant|rights)\s+(?:are|is|shall\s+be)\s+perpetu\w*|intellectual\s+property|\bpatent\b|\bcopyright\b|trade\s+secret)"
+)
+_DATED = _re.compile(r"(?im)^\s*dated\s+.+")
+_META_HEAD = _re.compile(r"(?i)\b(?:dated|date)\b[^.]{0,30}\d")
+_OPERATIVE_NOUN = _re.compile(r"(?i)expir|effective|terminat|matur|end\s+date")
+
+
+def _clean_expiration(raw: str | None) -> str | None:
+    if raw and _re.fullmatch(r"(?i)\s*perpetu(?:al(?:ly)?|ity)\s*", raw):
+        return "perpetual"
+    return raw
+
+
+def _parse_date_safe(value: str | None):
+    try:
+        return _D.parse_date(value) if value else None
+    except Exception:
+        return None
+
+
+def _is_stated_end(value: str | None, verbatim: str | None, field: dict,
+                   mechanisms, *refs: str | None, is_anchored) -> bool:
+    if not is_anchored(verbatim, field, mechanisms):
+        return False
+    v = _parse_date_safe(value)
+    if v is None:
+        return False
+    parsed = [p for r in refs if r for p in (_parse_date_safe(r),) if p is not None]
+    if not parsed:
+        return True
+    return v > max(parsed)
+
+
+class _TermEndCompute:
+    """Contract-owned single-doc and cross-doc term/expiration compute hook."""
+
+    def sibling_fields(self) -> list[dict]:
+        return [f for f in FIELDS if f["name"] in ("effective_date", "agreement_date")]
+
+    def is_metadata_span(self, verbatim: str) -> bool:
+        return bool(_META_HEAD.search(verbatim) and not _OPERATIVE_NOUN.search(verbatim))
+
+    def is_echo(self, value: str | None, starts: list[str | None]) -> bool:
+        v = _parse_date_safe(value)
+        return v is not None and any(v == _parse_date_safe(s) for s in starts if s)
+
+    def find_conflict(self, texts: list[str], roles: list[str | None]) -> list[dict] | None:
+        by_count: dict[int, list[tuple[int, str]]] = {}
+        for i, text in enumerate(texts):
+            if i == 0 or not (roles[i] or "").startswith("amend") or _DATED.search(text):
+                continue
+            for k, sent in _P.find_counts(text):
+                by_count.setdefault(k, []).append((i, sent))
+        if len(by_count) >= 2:
+            return [{"doc": di, "verbatim": s} for k in sorted(by_count)
+                    for di, s in by_count[k][:1]]
+        return None
+
+    def compute_cross_doc(self, texts: list[str], starts: list[str | None],
+                          roles: list[str | None]) -> tuple[str, list[dict]] | None:
+        return _P.renewal_end(texts, starts, roles)
+
+    def compute_single(self, text: str, results: dict, field: dict,
+                       *, is_anchored) -> tuple[str, str, str] | None:
+        cur_hit = results.get(field["name"]) or {}
+        cur = cur_hit.get("value")
+        if cur is not None and _re.match(r"(?i)^\s*perpetu\w*\s*$", cur):
+            if not _PERPETUAL_VETO.search(cur_hit.get("verbatim") or ""):
+                return None  # literal perpetuity beats arithmetic (outside license/IP context)
+        start = (results.get("effective_date") or {}).get("value")
+        agree = (results.get("agreement_date") or {}).get("value")
+        if not start and not agree:
+            from qleric.core import query as _query
+            from qleric.documents import Document as _Doc, Page as _Page
+            sib_res = _query(_Doc(format="TXT", pages=[_Page(number=1, text=text)]),
+                             self.sibling_fields(), None, deep=False)["fields"]
+            start = (sib_res.get("effective_date") or {}).get("value")
+            agree = (sib_res.get("agreement_date") or {}).get("value")
+        if not start and not agree:
+            for spec in _START_MINE:
+                for rm in _re.finditer(spec["window"], text):
+                    dm = _re.search(spec["pattern"], rm.group(0), _re.IGNORECASE)
+                    if dm:
+                        agree = dm.group(0)
+                        break
+                if agree:
+                    break
+        if cur is not None and _is_stated_end(
+            cur, cur_hit.get("verbatim"), field, cur_hit.get("_mechanisms"),
+            start, agree, is_anchored=is_anchored,
+        ):
+            if cur_hit.get("confidence") == "low":
+                st = _P.stated_end(text, start, agree, return_tier=True)
+                if st and st[2] == "high" and _parse_date_safe(st[0]) == _parse_date_safe(cur):
+                    return (cur, cur_hit.get("verbatim") or st[1], "high")
+            return None
+        got3 = _P.stated_end(text, start, agree, return_tier=True)
+        if got3:
+            return got3
+        if start or agree:
+            got3 = _P.term_end(text, start, agree, return_tier=True)
+            if got3:
+                return got3
+        got = _P.indefinite_term(text, start, agree)
+        if got:
+            return (got[0], got[1], "high")
+        return None
+
+
+_TERM_END_COMPUTE = _TermEndCompute()
 FIELDS = [
     {"name": "agreement_date", "strategy": "local", "hint": "date the agreement was signed",
      "anchors": ["agreement date", "dated as of", "dated", "date of agreement",
                  "entered into", "effective date"],
-     "normalize": r"((?<![\d/\-])(?:0?[1-9]|1[0-2])[/\-.][0-9]{1,2}[/\-.](?:\d{2}|(?:19|20)\d{2})(?![\d/\-])|(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.? [0-9]{1,2}(?:st|nd|rd|th)?\s*,?\s*(?:19|20)[0-9]{2}|[0-9]{1,2}(?:st|nd|rd|th) day of (?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?\,?\s*(?:19|20)[0-9]{2}|(?<![\d/\-])(?:19|20)\d{2}-(?:0?[1-9]|1[0-2])-(?:0?[1-9]|[12][0-9]|3[01])(?![\d/\-])|(?<![\d/\-])(?<!\.)(?:1[3-9]|2[0-9]|3[01])[/\-.](?:0?[1-9]|1[0-2])[/\-.](?:\d{2}|(?:19|20)\d{2})(?![\d/\-]))",
+     "retrieve": ["agreement date", "dated as of", "entered into", "date of agreement", "effective date"],
+     "clean_context": clean_sec_context,
+     "normalize": _AGREE_DATE,
      "reject": r"^\d{1,2}\.\d{1,2}\.\d{2}$",
      "reject_span": r"(?i)^\s*source:",
      "value_first": True,
      "share_value": True},
     {"name": "effective_date", "strategy": "local", "hint": "when the agreement takes effect",
      "anchors": ["effective date", "commence", "term shall begin", "in effect"],
-     "normalize": r"((?<![\d/\-])(?:0?[1-9]|1[0-2])[/\-.][0-9]{1,2}[/\-.](?:\d{2}|(?:19|20)\d{2})(?![\d/\-])|(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.? [0-9]{1,2},? (?:19|20)[0-9]{2}|(?<![\d/\-])(?:19|20)\d{2}-(?:0?[1-9]|1[0-2])-(?:0?[1-9]|[12][0-9]|3[01])(?![\d/\-])|(?<![\d/\-])(?<!\.)(?:1[3-9]|2[0-9]|3[01])[/\-.](?:0?[1-9]|1[0-2])[/\-.](?:\d{2}|(?:19|20)\d{2})(?![\d/\-]))",
+     "retrieve": ["effective date", "commence", "term shall begin", "in effect", "entered into as of"],
+     "clean_context": clean_sec_context,
+     "normalize": _AGREE_DATE,
      "reject": r"^\d{1,2}\.\d{1,2}\.\d{2}$",
      "reject_span": r"(?i)^\s*source:",
      "value_first": True,
      "share_value": True},
-    {"name": "expiration_date", "strategy": "local", "hint": "when the agreement ends",
+    {"name": "expiration_date", "strategy": "local",
+     "hint": "when the agreement ends: return ONLY the exact initial-term expiration date (computed as start/effective date + initial term duration if given as a length), or 'perpetual' ONLY if the agreement itself has no fixed initial term (never for perpetual IP/license grants or fixed initial terms with auto-renewal). Never return the signing or effective date. Return null if no expiration date or term duration is stated.",
      "anchors": ["expiration date", "terminate on", "expires", "end of the term", "remain in effect until",
                  "perpetual", "extended", "extension", "expiry"],
-     "normalize": r"(\bperpetual\b|(?<![\d/\-])(?:0?[1-9]|1[0-2])[/\-.][0-9]{1,2}[/\-.](?:\d{2}|(?:19|20)\d{2})(?![\d/\-])|(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.? [0-9]{1,2},? (?:19|20)[0-9]{2}|(?<![\d/\-])(?:19|20)\d{2}-(?:0?[1-9]|1[0-2])-(?:0?[1-9]|[12][0-9]|3[01])(?![\d/\-])|(?<![\d/\-])(?<!\.)(?:1[3-9]|2[0-9]|3[01])[/\-.](?:0?[1-9]|1[0-2])[/\-.](?:\d{2}|(?:19|20)\d{2})(?![\d/\-]))",
+     "retrieve": ["expiration date", "terminate on", "expires", "end of the term", "remain in effect until",
+                  "perpetual", "initial term", "term of this agreement", "commence", "effective date",
+                  "anniversary", "duration of", "until terminated"],
+     "clean_context": clean_sec_context,
+     "normalize": r"(\bperpetu(?:al(?:ly)?|ity)\b|" + _AGREE_DATE[1:],
+     "clean": _clean_expiration,
      "reject": r"^\d{1,2}\.\d{1,2}\.\d{2}$",
      "reject_span": r"(?i)^\s*source:",
      "value_first": True,
      "share_value": True,
-     "compute": "term_end"},
+     "compute": _TERM_END_COMPUTE,
+     # Anchor affinity breaks value_first ties: a span carrying a real
+     # anchor ("expires", "extended", "remain ...") outranks bare stray dates.
+     "tie_break": "anchor",
+     # "effective" saturates recital spans ("Effective Date"); without this
+     # stop stem they would prefix-match "effect" ("remain in effect until")
+     # and count as expiration-anchored. Genuine "remain ..." spans still
+     # anchor via "remain".
+     "anchor_exclude": ["effective"]},
     {"name": "governing_law", "strategy": "local", "hint": "governing law jurisdiction",
      "anchors": ["governing law", "governed by", "laws of the",
                  "construed in accordance with"],
@@ -232,11 +439,9 @@ FIELDS = [
      "exclude": r"(?i)this termination agreement|termination agreement (represents|shall|may)",
      "reassemble": False,
      "member": r"(?i)\bterminat\w*\b.*\b(notice|days|written|convenience|without cause|sole discretion|at any time)\b",
-     # Discovery (find_section) uses qualify/disqualify below; verdict uses clean_termination (P5).
-     # Keep both: keys guide WHICH span wins, P5 decides whether it grants.
-     "qualify": "(?i)(" + P5_WEAK + ")",
-     "qualify_strong": "(?i)(" + P5_STRONG + ")",
-     "disqualify": "(?i)(" + P5_DISQUALIFY + ")",
+     # Discovery (find_section) uses qualify callable below; verdict uses clean_termination (P5).
+     # Keep both: qualify guides WHICH span wins, P5 decides whether it grants.
+     "qualify": _has_termination_grant,
      "normalize": None,
      "clean": clean_termination,
      "retrieve": ["terminat", "convenience", "without cause", "30 days", "written notice"]},
@@ -363,7 +568,7 @@ FIELDS = [
      "member": r"(?i)\b(?:liab\w*|indemnif\w*)\b.{0,120}?\b(?:shall|will|may|must|agre\w*|covenant|never|not|without|neither|nor|no|exceed|cap|limited|maximum|uncapped|unlimited|consent)\b|\b(?:shall|will|may|must|agre\w*|covenant|never|not|without|neither|nor|no|exceed|cap|limited|maximum|uncapped|unlimited|consent)\b.{0,120}?\b(?:liab\w*|indemnif\w*)\b|\b(?:liab\w*|cap)\b.{0,120}?\b(?:increased|decreased|adjusted|raised|lowered)\b",
      "normalize": None,
      "clean": _clean_cap,
-     "fallback": functools.partial(P5_find_unheaded, category="cap_on_liability"),
+     "fallback": _cap_fallback,
      "retrieve": ["limitation of liability", "cap on liability", "shall not exceed", "consequential damages", "in no event", "uncapped"]},
     {"name": "liquidated_damages", "strategy": "local", "section": True,
      "hint": "liquidated damages clause with fixed amount, quote the clause or null",
@@ -388,3 +593,7 @@ FIELDS = [
      "fallback": functools.partial(P5_find_unheaded, category="insurance"),
      "retrieve": ["maintain insurance", "obtain insurance", "insurance coverage", "named insured", "insurance policy"]},
 ]
+
+for _f in FIELDS:
+    if _f.get("strategy", "llm") == "llm" or "retrieve" in _f:
+        _f.setdefault("clean_context", clean_sec_context)

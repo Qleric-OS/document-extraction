@@ -18,10 +18,10 @@ import urllib.request
 class LMError(RuntimeError):
     pass
 
-# Small (default) and big (escalation) tiers. gpt-6.1-sol supersedes base
-# gpt-6-sol at the same price ("near-Astra performance", Oct 2026).
+# Small (default) and big (escalation) tiers. gpt-6.2-sol supersedes 6.1
+# at the same price ("near-Astra performance", Oct 2026).
 DEFAULT_MODEL = "gpt-6-luna"
-DEFAULT_BIG_MODEL = "gpt-6.1-sol"
+DEFAULT_BIG_MODEL = "gpt-6.2-sol"
 
 
 def has_key() -> bool:
@@ -61,21 +61,30 @@ def _anthropic_payload(model: str, system: str, user: str, schema_hint: str) -> 
     }
 
 
-def _openai_payload(model: str, system: str, user: str, schema_hint: str) -> dict:
+def _openai_payload(model: str, system: str, user: str, schema_hint: str,
+                    max_completion: int | None = None) -> dict:
     content = f"{user}\n\nRespond with JSON matching this shape:\n{schema_hint}"
     if is_reasoning_model(model):
         # o-series: user role only, no response_format, completion tokens.
         return {"model": model,
+                "reasoning_effort": "low",
                 "max_completion_tokens": 4096,
                 "messages": [{"role": "user", "content": f"{system}\n\n{content}"}]}
-    return {
+    # gpt-6-luna 400s `temperature` (probed) but honors `reasoning_effort`
+    # (reasoning_tokens 19->0); the chat fallback strips effort for
+    # endpoints that reject it.
+    payload = {
         "model": model,
+        "reasoning_effort": "low",
         "response_format": {"type": "json_object"},
         "messages": [
             {"role": "system", "content": system},
             {"role": "user", "content": content},
         ],
     }
+    if max_completion is not None:
+        payload["max_completion_tokens"] = max_completion
+    return payload
 
 
 def _strip_fences(text: str) -> str:
@@ -89,14 +98,15 @@ def _strip_fences(text: str) -> str:
 
 
 def chat(system: str, user: str, schema_hint: str = '{"fields": {}}',
-         model: str | None = None, timeout: int = 120) -> dict:
+         model: str | None = None, timeout: int = 120,
+         max_completion: int | None = None) -> dict:
     """Call the configured model, return parsed JSON. Raises LMError on failure."""
     base_url, api_key, resolved = _config(model)
     if not api_key:
         raise LMError("No API key: set API_KEY (or OPENAI_API_KEY / ANTHROPIC_API_KEY).")
     is_anthropic = "anthropic.com" in base_url
     payload = (_anthropic_payload(resolved, system, user, schema_hint) if is_anthropic
-               else _openai_payload(resolved, system, user, schema_hint))
+               else _openai_payload(resolved, system, user, schema_hint, max_completion))
     url = base_url + ("/messages" if is_anthropic else "/chat/completions")
     headers = {"Content-Type": "application/json"}
     if is_anthropic:
@@ -107,11 +117,22 @@ def chat(system: str, user: str, schema_hint: str = '{"fields": {}}',
     req = urllib.request.Request(url, data=json.dumps(payload).encode(),
                                  headers=headers, method="POST")
     prompt_chars = len(system) + len(user) + len(schema_hint)
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            body = json.loads(resp.read().decode())
-    except Exception as e:
-        raise LMError(f"LLM request failed: {e}")
+    variants = [payload]
+    if "reasoning_effort" in payload:
+        variants.append({k: v for k, v in payload.items() if k != "reasoning_effort"})
+    body, err = None, None
+    for attempt in variants:
+        if attempt is not payload:
+            req = urllib.request.Request(url, data=json.dumps(attempt).encode(),
+                                         headers=headers, method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                body = json.loads(resp.read().decode())
+            break
+        except Exception as e:
+            err = e
+    if body is None:
+        raise LMError(f"LLM request failed: {err}")
     usage = body.get("usage", {}) if isinstance(body, dict) else {}
     pt = usage.get("prompt_tokens") or usage.get("input_tokens") or 0
     ct = (usage.get("completion_tokens") or usage.get("output_tokens") or 0)

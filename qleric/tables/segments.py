@@ -130,6 +130,174 @@ def _rows_from_rects(flat: list, n_data: int) -> list[list[list[float]]]:
     return []
 
 
+def _cluster_coords(vals: list[float], tol: float = 2.5) -> list[float]:
+    """Cluster near-duplicate border coordinates into sorted unique grid lines."""
+    if not vals:
+        return []
+    s = sorted(vals)
+    clusters = [[s[0]]]
+    for v in s[1:]:
+        if v - clusters[-1][-1] <= tol:
+            clusters[-1].append(v)
+        else:
+            clusters.append([v])
+    return [sum(c) / len(c) for c in clusters]
+
+
+def _flatten_rects(flat_cells) -> list[list[float]]:
+    items: list = []
+    for c in flat_cells or []:
+        if (isinstance(c, (list, tuple)) and (len(c) != 4 or not all(isinstance(v, (int, float)) for v in c))):
+            items.extend(c)
+        else:
+            items.append(c)
+    rs: list[list[float]] = []
+    for c in items:
+        try:
+            r = [c.x0, c.y0, c.x1, c.y1] if hasattr(c, "x0") else [float(v) for v in c]
+        except Exception:
+            continue
+        if len(r) == 4:
+            rs.append(r)
+    return rs
+
+
+def _has_digit_text(s: str) -> bool:
+    return any(ch.isdigit() for ch in (s or ""))
+
+
+def _split_merged_header_words(
+    rect: list[float],
+    col_bounds: list[tuple[float, float]],
+    words: list[tuple],
+) -> list[str] | None:
+    """Split words inside a horizontal header rect across sub-columns when cleanly separated."""
+    x0, y0, x1, y1 = rect
+    inside = [
+        wd for wd in words
+        if x0 - 2.0 <= (wd[0] + wd[2]) / 2.0 <= x1 + 2.0
+        and y0 - 2.0 <= (wd[1] + wd[3]) / 2.0 <= y1 + 2.0
+        and (wd[4] or "").strip()
+    ]
+    if len(inside) < 2:
+        return None
+    edges = [col_bounds[i][1] for i in range(len(col_bounds) - 1)]
+    # Reject split if any single word physically straddles a sub-column boundary
+    for wd in inside:
+        for ed in edges:
+            if wd[0] < ed - 2.0 and wd[2] > ed + 2.0:
+                return None
+    word_heights = sorted(max(1.0, wd[3] - wd[1]) for wd in inside)
+    min_gap = max(_X_GAP, 1.6 * word_heights[len(word_heights) // 2])
+    bins: list[list[tuple]] = [[] for _ in col_bounds]
+    for wd in sorted(inside, key=lambda w: (w[1], w[0])):
+        cx = (wd[0] + wd[2]) / 2.0
+        for bi, (bx0, bx1) in enumerate(col_bounds):
+            if bx0 - 2.0 <= cx <= bx1 + 2.0:
+                bins[bi].append(wd)
+                break
+    non_empty = [i for i, b in enumerate(bins) if b]
+    if len(non_empty) < 2:
+        return None
+    for a_idx, b_idx in zip(non_empty, non_empty[1:]):
+        prev_max_x = max(w[2] for w in bins[a_idx])
+        next_min_x = min(w[0] for w in bins[b_idx])
+        if next_min_x - prev_max_x <= min_gap:
+            return None
+    return [" ".join(w[4] for w in sorted(b, key=lambda w: (round(w[1] / 3.0), w[0]))) for b in bins]
+
+
+def expand_spanning_grid(
+    data: list[list[str | None]],
+    flat_cells: list,
+    words: list[tuple] | None = None,
+) -> tuple[list[list[str]], list[list[list[float]]]]:
+    """Expand horizontally/vertically spanning PDF cells across their grid indices.
+
+    Falls back cleanly to raw strings + _rows_from_rects when rects don't reconcile
+    to the extracted text grid or when no spanning rects exist.
+    """
+    raw_grid = [[str(c or "") for c in r] for r in (data or [])]
+    if not raw_grid or not raw_grid[0]:
+        return raw_grid, []
+    nrows = len(raw_grid)
+    ncols = len(raw_grid[0])
+    if any(len(r) != ncols for r in raw_grid):
+        return raw_grid, _rows_from_rects(flat_cells, nrows)
+    rects = _flatten_rects(flat_cells)
+    if not rects:
+        return raw_grid, []
+    xs = _cluster_coords([v for r in rects for v in (r[0], r[2])], tol=2.5)
+    ys = _cluster_coords([v for r in rects for v in (r[1], r[3])], tol=2.5)
+    if len(xs) != ncols + 1 or len(ys) != nrows + 1:
+        return raw_grid, _rows_from_rects(flat_cells, nrows)
+
+    rect_to_span: list[tuple[list[float], list[int], list[int]]] = []
+    has_span = False
+    for rect in rects:
+        rx0, ry0, rx1, ry1 = rect
+        rs = [r for r in range(nrows) if ys[r] >= ry0 - 2.5 and ys[r + 1] <= ry1 + 2.5]
+        cs = [c for c in range(ncols) if xs[c] >= rx0 - 2.5 and xs[c + 1] <= rx1 + 2.5]
+        if not rs or not cs:
+            return raw_grid, _rows_from_rects(flat_cells, nrows)
+        if len(rs) > 1 or len(cs) > 1:
+            has_span = True
+        rect_to_span.append((rect, rs, cs))
+
+    if not has_span:
+        return raw_grid, _rows_from_rects(flat_cells, nrows)
+
+    rect_grid: list[list[list[float]]] = [[[] for _ in range(ncols)] for _ in range(nrows)]
+    grid = [list(r) for r in raw_grid]
+    first_data_r = next((r for r in range(1, nrows) if any(_has_digit_text(c) for c in raw_grid[r])), nrows)
+
+    for rect, rs, cs in rect_to_span:
+        for r in rs:
+            for c in cs:
+                rect_grid[r][c] = rect
+        if len(rs) == 1 and len(cs) == 1:
+            continue
+        # Find representative text placed by extractor anywhere in the spanning block
+        txt = ""
+        for r in rs:
+            for c in cs:
+                cand = raw_grid[r][c].strip()
+                if cand:
+                    txt = cand
+                    break
+            if txt:
+                break
+        if not txt:
+            continue
+        is_header_band = all(r == 0 or r < first_data_r for r in rs)
+        if len(rs) == 1 and len(cs) > 1:
+            r0 = rs[0]
+            if is_header_band and words:
+                sub_bounds = [(xs[c], xs[c + 1]) for c in cs]
+                split = _split_merged_header_words(rect, sub_bounds, words)
+                if split is not None:
+                    for c, sub_txt in zip(cs, split):
+                        grid[r0][c] = sub_txt
+                    continue
+            if is_header_band or len(cs) < ncols:
+                for c in cs:
+                    grid[r0][c] = txt
+            else:
+                # Full-width body divider row: keep in leftmost cell only
+                grid[r0][cs[0]] = txt
+                for c in cs[1:]:
+                    grid[r0][c] = ""
+        else:
+            # Vertically merged cell (rowspan > 1, optionally also colspan > 1)
+            for r in rs:
+                for c in cs:
+                    grid[r][c] = txt
+
+    if any(not c for row in rect_grid for c in row):
+        return raw_grid, _rows_from_rects(flat_cells, nrows)
+    return grid, rect_grid
+
+
 def _assign(words: list[tuple], cols: list[tuple[float, float]]) -> list[str]:
     """Place each word in its column by x-center overlap; join per column."""
     cells = [[] for _ in cols]

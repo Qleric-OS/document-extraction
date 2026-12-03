@@ -1,0 +1,3 @@
+Amendment 1 to Acme API Specification.
+The quota is raised: 750 requests per day.
+All other terms remain unchanged.

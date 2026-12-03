@@ -49,7 +49,7 @@ def _lines(words) -> list[str]:
     return out
 
 
-def _reorder_page(page, legacy_text: str) -> tuple[str, str]:
+def _reorder_page(page, legacy_text: str, words: list | None = None) -> tuple[str, str]:
     """Two-column reading order. Returns (text, flag); legacy on any doubt.
 
     Word-level: block segmentation merges side-by-side columns into one
@@ -64,7 +64,8 @@ def _reorder_page(page, legacy_text: str) -> tuple[str, str]:
         w, h = rect.width, rect.height
         if not w or not h:
             return legacy_text, "legacy"
-        words = [wd for wd in page.get_text("words") if (wd[4] or "").strip()]
+        raw_words = words if words is not None else page.get_text("words")
+        words = [wd for wd in raw_words if (wd[4] or "").strip()]
         if len(words) < 10:
             return legacy_text, "legacy"
         top, bottom = rect.y0 + _BAND * h, rect.y1 - _BAND * h

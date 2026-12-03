@@ -1,137 +1,127 @@
 # qleric
 
-Grounded document extraction. Every value ships with its **verbatim quote + page + bbox** — or it doesn't ship.
+**Pull facts out of PDFs and Word docs, with proof.**
 
-<img src="samples/golden/invoice_annotated.png" width="600" alt="Annotated extraction output">
-*Output of `-F "annotate=true"`: every cited value highlighted. Table rows cited per-cell.*
+Every answer comes with the exact words it came from, the page, and where they sit on that page. If qleric can't point to it, it doesn't answer.
 
-## Why a small model
+<img src="samples/golden/invoice_annotated.png" width="600" alt="Invoice with every extracted value highlighted">
 
-Local machinery resolves everything nameable for $0; the model only sees the residue (sellers, skills, clauses). A small model exposes gaps instead of papering over them — each gap becomes a deterministic fix.
+*Every value qleric returned, highlighted on the original page.*
 
-- Measured: gpt-6-luna seller/name/title/skills 97–100% on real CVs, all grounded, ~$0.0013/doc.
-- Limits: inferred dates ("end of calendar year" → 12/31) need judgment; 200-page SEC nuance exceeds small-model discipline. `deep=true` or a bigger model covers it; the ledger prices it exactly.
-- Rule: never upgrade the model to fix what an anchor can fix. Eval fails first, machinery second, model last.
+> **[INSERT FIGURE: hero image]** Swap the current invoice image for a side-by-side: a real-looking contract page on the left with highlighted spans, and on the right the matching JSON, with a thin line joining each highlight to its field. It should get "answer + proof" across in one look.
 
-## Delegation: local → small → big
+## Why
 
-Three tiers, cheapest first. Each tier only sees what the previous couldn't cite:
+The usual way to read documents with AI is to send the whole file to a big model and hope. That's slow and expensive, and a right answer looks exactly like a confident wrong one.
 
-```mermaid
-flowchart LR
-    D[PDF/DOCX] --> P[parse: pages + tables + bboxes]
-    P --> L[local / table / pii: $0]
-    L -->|unmatched| S[small model: $0.001/doc]
-    S -->|miss or ungrounded + escalate| B[big model: metered]
-    B --> H[honest null, never invented]
-```
+qleric works the other way round:
 
-- **Local** (`local`, `table`, `pii` sources) resolves everything nameable: dates, totals, sections, sweeps, rows. $0.
-- **Small** (`MODEL`, default gpt-6-luna; `source: llm-small`) takes the residue: sellers, skills, clauses. Single targeted pass.
-- **Big** (`MODEL_BIG`, unset by default; `source: llm-big`) fires only on fields flagged `"escalate": true` that come back missed or ungrounded.
-- `deep=true` widens the small pass to all unmatched fields; it does not trigger big-tier (big needs `escalate` + a miss regardless).
-- Every tier answers to the same grounding gate, and `meta.cost` itemizes each call by model.
+1. **Plain code goes first.** Dates, totals, invoice numbers, emails, phone numbers, table rows, governing-law clauses. It's free, instant, and works offline.
+2. **A small model handles what's left**, like names, skills or who the seller is. It only sees the few paragraphs that matter, not the whole document.
+3. **A big model comes in only for fields you've marked as hard**, and only if the small one failed.
+4. **Every answer gets checked against the document**, whichever step produced it. If the quote isn't really there, the answer is thrown out.
 
-Four strategies per field, declared in the pack — not chosen at runtime:
+The goal is to keep shrinking the share of work that needs a model, until reading the document costs close to nothing. What's left is a clean set of facts with sources attached, and bigger models can reason over that cheaply instead of re-reading 200 pages every time.
 
-| strategy | cost | `source` values | what it does |
-|---|---|---|---|
-| `local` | $0 | `local` | fuzzy anchor search → span → normalize → ground. Dates, totals, sections, law. |
-| `table` | $0 | `table` | header match → rows as items with per-cell bboxes. Line items. |
-| `pii` | $0 | `pii` | full-doc sweep, all occurrences + `bboxes`. Emails, phones, SSNs, cards, IBANs. |
-| `llm` | metered | `llm-small`, `llm-big` | single pass for what can't be named: sellers, skills, clauses. Verified locally, same gate. |
+> **[INSERT FIGURE: the funnel]** A left-to-right funnel. A document goes in, then three stages narrowing in width: "Plain code: most fields, $0", "Small model: the leftovers, fractions of a cent", "Big model: rare, flagged only". Underneath, one bar runs the whole width labelled "Checked against the page", ending in either "Answer + proof" or "Not found". Thin lines, two colours, no icons.
 
-No value bypasses grounding. `grounded: false` means flagged, never silently trusted.
+## What you get
 
-## 30 seconds
+- **Proof.** Every value comes with its quote, page number and position, ready to highlight or check.
+- **Honest blanks.** If something isn't in the document, you get `null` with a reason, never a made-up answer.
+- **Known cost.** Every response lists model calls, tokens and dollars spent. With no key the cost is $0, because no model gets called.
+- **No key needed to start.** Everything plain code can do runs locally. Add your own key for any OpenAI-compatible provider (OpenAI, Claude, Gemini, or a local model through Ollama) when you want the rest.
+- **Your documents stay with you.** With no key, nothing leaves your machine. With a key, the model gets the relevant passages, not the whole file.
+
+## Try it
 
 ```bash
-pip install -r requirements.txt
-python api.py
-curl -X POST -F "file=@invoice.pdf" -F "pack=invoice" http://localhost:5000/analyze
+pip install -e .
+qleric invoice.pdf --pack invoice                # JSON to stdout
+qleric contract.pdf --pack contract --annotate   # also writes a highlighted PDF
 ```
 
-Or the CLI (same core, no server):
-
-```bash
-pip install -e .               # exposes the `qleric` command
-qleric invoice.pdf --pack invoice
-qleric resume.pdf --pack resume --deep --annotate -o out.json
-qleric --smoke                  # import every module + keyless query per pack
-```
-
-Docker: `docker build -t qleric . && docker run -p 5000:5000 -e API_KEY=... qleric`
+What comes back (trimmed):
 
 ```json
 {
   "fields": {
     "total_amount": {
-      "value": "$1,240.00", "verbatim": "Total Due $1,240.00",
-      "page_number": 1, "bbox": [[x0, y0, x1, y1]],
-      "grounded": true, "source": "local"
-    }
+      "value": "$1,240.00",
+      "verbatim": "Total Due $1,240.00",
+      "page_number": 1,
+      "bbox": [[72.0, 148.6, 171.7, 163.7]],
+      "grounded": true,
+      "source": "local",
+      "confidence": "high"
+    },
+    "seller": { "value": null, "grounded": false, "note": "keyless (deep=False): abstained without model call" }
   },
-  "meta": {"format": "PDF", "pages": 1, "grounding_rate": "4/8",
-           "cost": {"calls": 1, "prompt_tokens": 1436,
-                    "completion_tokens": 179, "cost_usd": 0.000323},
-           "retrieval": {"budget": 12000, "chars": 1436, "fallback": false,
-                         "fields": {"seller": {"keys": 2, "windows": 1, "sent": 1}}}}
+  "meta": { "grounding_rate": "5/8", "cost": { "calls": 0, "cost_usd": 0 } }
+}
 ```
 
-Works with no keys: LLM fields return `value: null` + `note: "No API key..."`.
-Copy `example.env` → `.env` and add `API_KEY` to enable them. No hosted key, no signup.
+`source` tells you which step answered: `local`, `table`, `pii`, `llm-small` or `llm-big`.
 
-`-F "pack=resume|pii|contract"`, `-F "deep=true"` (LLM over all unmatched — small pass only; local sections that miss stay missed, big tier still needs `escalate` + a miss), `-F "annotate=true"` (highlighted PDF).
+**To use a model,** copy `example.env` to `.env` and set `API_KEY` (plus `MODEL` and `BASE_URL` if you're not on OpenAI). Set `MODEL_BIG` if you want the escalation step.
 
-> `api.py` is a dev server. For anything networked: `gunicorn api:app` behind auth + reverse proxy — it spends your LLM key per request.
-Python: `from qleric import parse, query; query(parse(data, "pdf"), INVOICE_FIELDS)`.
+**Other ways to run it:**
 
-## How intelligence works (hybrid, BYOK)
+```bash
+python api.py      # HTTP: curl -F file=@invoice.pdf -F pack=invoice localhost:5000/analyze
+docker build -t qleric . && docker run -p 5000:5000 qleric
+```
 
-| mode | key | use |
-|---|---|---|
-| **Offline** (default) | none | parse, local spans, tables, highlights, MCP tools |
-| **BYOK** | `API_KEY` + `MODEL` (+ `BASE_URL`) | any OpenAI-compatible endpoint — Claude, OpenAI, Gemini, Ollama. Single pass, locally verified. |
-| **MCP** (experimental) | none in our process | `python -m qleric.mcp`: `read_pages`, `find_quote`, `annotate` — stdio smoke-tested, no real client yet. Your assistant reasons, our core grounds. |
+```python
+from qleric import parse, query
+from qleric.packs import INVOICE_FIELDS
 
-No hosted key, no vendor SDK. Keys never logged, `.env` gitignored.
+data = open("invoice.pdf", "rb").read()
+result = query(parse(data, "pdf"), INVOICE_FIELDS, data)
+```
 
-## Cost
+> The HTTP server spends your model key on every request. If you expose it, set `API_TOKEN` and put it behind a proxy.
 
-`meta.cost` on every response: calls, tokens in/out, USD. Keyless runs are $0 by construction (no LLM called).
+## Packs
 
-| run | calls | tokens in/out | cost |
-|---|---|---|---|
-| 8 CUAD, luna-only (Nov 12) | 8 | 59,703 / 2,210 | $0.0103 |
-| 127 mixed, luna-only (Nov 11, pre-retrieval baseline) | 127 | ~50k / ~19k | ~$0.01 |
-| 90-case corpus, keyless (all runs) | 0 | 0 / 0 | $0 |
-| 5 CUAD escalation, sparse ctx (Nov 12) | 10 | 69,709 / 7,195 | $0.0851 — 0 additional closes |
-| 8 CUAD escalation, dense retrieval (Nov 13, historical snapshot n=8) | 16 | 37,854 / 7,566 | $0.0634 — then-current: termination 62→88%, non-compete 100% (small sample; current blind numbers in Evals table below) |
-The two escalation rows are the thesis in numbers: a big model on a raw dump closes nothing; the same model on dense retrieval converts. Retrieval, not reasoning.
+A pack is a list of fields for one kind of document. These come built in:
 
-## Evals
-
-Seeded synthetic corpus (`evals/generate.py`) + private real-doc validation:
-
-| suite | result |
+| pack | finds |
 |---|---|
-| 105 synthetic (invoice / resume / PII / contract) | 100% offline fields incl. 15 governing-law cases with incorporation decoys, 0 false grounds |
-| 537-case corpus, key live (Nov 16) | **536–537/537** (luna on llm-strategy fields; single flapping miss across runs, 0 false grounds, 0 errors); invoice seller now 30/30 keyed (was 28/30: Source-header decoy + role-swap fixed), buyer 25/25; keyless-only baseline 400/537 |
-| CUAD contracts (public clause truth) | agreement 58%, law **94/97 keyless on 100 unseen (97%, blind seed 7)** renewal **54/99 keyless blind (55%, seed 7)** (R1-era 69-71% not reproducible), notice-period 77/93 keyless, cap-on-liability 84/96 (FP=12, FN=0, recall probe 248/260 Yes), liquidated-damages 93/96 (FP=0), insurance 90/96 (FP=3, recall 144/159 Yes), anti-assignment 92/96 (FP=1), covenant-not-to-sue 90/96 (FP=1), non-disparagement 94/96 (FP=0), no-solicit employees 94/96 (FP=0), license 78/96 (precision .91), MFN local 94/96 blind (recall probe 13/25 Yes), non-compete 86/96 field blind (harness recall 100%, 12/12), agreement/effective/expiration dates 51/89, 36/83, 9/93 (filing-flood + 19xx + month-word + value-first fixes; computed term-end dates flagged computed; expiration truth 54% computed from term + 22% perpetual; template truths skipped as ungradeable), exclusivity LLM 58%, termination-for-convenience **71/96 keyless blind (74%, seed 7)** vs 64% majority; Yes/No flags grade correct nulls as hits |
-| your docs (`python -m evals.validate_real`) | real CVs: 100% offline. Drop PDFs in `samples/real/` + truth in `evals/real_truth_local.py` — both gitignored, nothing leaves your machine |
+| `invoice` | number, dates, total, tax, seller, buyer, line items |
+| `resume` | name, title, contact details, experience, education, skills |
+| `pii` | every email, phone, SSN, card number and IBAN, with positions ready for redaction |
+| `contract` | key dates, governing law, renewal, termination, liability caps and about a dozen other common clauses |
 
-Misses feed back into the generator or pack anchors. No false grounds recorded to date.
+Financial statement tables are available from Python (`FINANCIAL_FIELDS`). That one is early.
 
-## Retrieval is the product
+Your own fields are plain dictionaries. Give each one a name, a strategy, and some hints:
 
-`meta.retrieval` on every response: windows hit/sent per field, chars, fallback flag. Tune with `python3 evals/retrieve.py <doc> <pack> <field>` — ranked windows, visual iteration on `retrieve` keywords. Small model + dense context beats big model + dump (13× cost, 0 closes — see Cost).
+```python
+fields = [
+    {"name": "po_number", "strategy": "local", "anchors": ["po number", "purchase order"]},
+    {"name": "payment_terms", "strategy": "llm", "hint": "when and how payment is due"},
+]
+```
 
-## Repo map
+The full list of field options is in [`qleric/packs/__init__.py`](qleric/packs/__init__.py).
 
-- `qleric/ingest/` — portable intake: `parse` (+`pdf`, `docx`), `types`, `provenance`, `columns`, `ocr`, `images`, `scripts`; `documents` is a backward-compat shim
-- `qleric/layout/` — portable sections: `find_section`, `split_sentences`, `windows`, `types`; stdlib only, scorer injected
-- `qleric/` — core: `grounding` (prove it), `local` (spans), `highlight` (bboxes), `lm` (BYOK), `costs` (ledger), `mcp` (tools)
-- `qleric/packs/` — `invoice`, `resume`, `pii`, `contract`
- - `evals/` — `generate.py`, `eval.py`, `bench_ingest.py`, `validate_real.py`, `validate_field_blind.py` (blind protocol, value+flag modes), `real_truth.py` (your template)
-- `tests/` — `test_ingest.py`, `test_layout.py` (hermetic circuit, no CUAD/network)
-- `api.py` — stateless Flask; `samples/golden/` — hand-checked demo docs; `samples/corpus/` — 90-case synthetic eval set (`real/` is gitignored private docs)
+## Where it stands
+
+On the built-in test set of 105 messy synthetic documents, **with no model at all**:
+
+- 400 of 537 fields found by plain code, all of them correct, all of them with proof
+- 0 answers that pointed to the wrong place in the document
+- the other 137 (names, skills, sellers) come back as honest blanks until a model is allowed in
+
+Run it yourself with `python evals/eval.py samples/corpus/corpus.jsonl`. You can also check it against your own files: put PDFs in `samples/real/` and expected answers in `evals/real_truth_local.py`, then run `python -m evals.validate_real`. Git ignores both, so they stay on your machine.
+
+> **[INSERT FIGURE: results chart]** A horizontal bar per field type (invoice, resume, PII, contract clauses), each split into three colours: "plain code", "small model", "big model". A second axis or label shows cost per document. Use the latest keyed run and the blind run on public contracts (CUAD). It should show most of each bar is plain code and costs $0.
+
+## Status
+
+Early and moving fast. The API may change. MCP tools for plugging qleric into your own assistant (`python -m qleric.mcp`) are experimental.
+
+**Known gap:** when you ask for a field the document doesn't have, plain code can sometimes latch onto a similar-looking line instead of returning a blank. For example, a `po_number` request on an invoice with no PO came back with the invoice number. The quote is always real text from the page, but it can be the wrong text. Check results on new field types until this is fixed.
+
+MIT licensed.

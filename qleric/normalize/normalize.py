@@ -1,7 +1,13 @@
 """Span → value: capture-group normalization. Pure stdlib, no domain knowledge."""
 from __future__ import annotations
 
+import functools
 import re
+
+
+@functools.lru_cache(maxsize=512)
+def _compile(pat: str, flags: int = 0) -> re.Pattern:
+    return re.compile(pat, flags)
 
 
 def normalize(pattern: str | None, span: str, strip: list[str] | None = None,
@@ -19,10 +25,10 @@ def normalize(pattern: str | None, span: str, strip: list[str] | None = None,
             return clean(val)
         except Exception:
             return None
-    m = re.search(pattern, span, re.IGNORECASE)
+    m = _compile(pattern, re.IGNORECASE).search(span)
     if not m and alternates:
         for alt in alternates:
-            m = re.search(alt, span, re.IGNORECASE)
+            m = _compile(alt, re.IGNORECASE).search(span)
             if m:
                 break
     if not m:
@@ -36,5 +42,5 @@ def normalize(pattern: str | None, span: str, strip: list[str] | None = None,
             return None
     if strip:
         for w in strip:
-            val = re.sub(rf"\s+{w}\s*$", "", val, flags=re.IGNORECASE).strip()
+            val = _compile(rf"\s+{w}\s*$", re.IGNORECASE).sub("", val).strip()
     return val
