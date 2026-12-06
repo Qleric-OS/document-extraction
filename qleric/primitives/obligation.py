@@ -260,6 +260,86 @@ def _split_conditions(rest: str) -> tuple[str, list[str]]:
     return core, [c for c in conds if c]
 
 
+_OCR_WORD_NOISE_RE = re.compile(r"[A-Za-z][015][A-Za-z]|[A-Za-z]{3,}5\b")
+_OCR_SKIP_TOK = re.compile(r"^(?:[$€£]?\d|[A-Za-z]-?\d+$|\d+(?:st|nd|rd|th)$|\d+-[A-Za-z]+$)")
+
+
+def _dehomoglyph_variants(sent: str) -> list[str]:
+    """Produce de-homoglyphed sentence variants strictly inside noisy alphabetic words."""
+    if not _OCR_WORD_NOISE_RE.search(sent):
+        return []
+    t_i = str.maketrans({"0": "o", "5": "s", "1": "i"})
+    t_l = str.maketrans({"0": "o", "5": "s", "1": "l"})
+
+    def _fold(trans) -> str:
+        out = []
+        pos = 0
+        for m in re.finditer(r"\S+", sent):
+            if m.start() > pos:
+                out.append(sent[pos:m.start()])
+            tok = m.group(0)
+            core = tok.strip(".,;:!?()[]{}\"'")
+            letters = sum(1 for c in core if c.isalpha())
+            if letters >= 2 and not any(c in core for c in "$€£%/") and not _OCR_SKIP_TOK.match(core):
+                lead = len(tok) - len(tok.lstrip(".,;:!?()[]{}\"'"))
+                trail = len(tok) - len(tok.rstrip(".,;:!?()[]{}\"'"))
+                new_core = core.translate(trans)
+                out.append(tok[:lead] + new_core + (tok[len(tok) - trail:] if trail else ""))
+            else:
+                out.append(tok)
+            pos = m.end()
+        if pos < len(sent):
+            out.append(sent[pos:])
+        return "".join(out)
+
+    v1 = _fold(t_i)
+    v2 = _fold(t_l)
+    return [v1] if v1 == v2 else [v1, v2]
+
+
+def _match_sentence_obligation(sent: str, cfg: dict, *, needs_marker: bool) -> dict | None:
+    if not re.search(cfg["verbs"], sent, re.IGNORECASE):
+        return None
+    if cfg.get("target") and not re.search(cfg["target"], sent, re.IGNORECASE):
+        return None
+    if cfg.get("exclude") and re.search(cfg["exclude"], sent, re.IGNORECASE):
+        return None
+    found = _find_modal(sent)
+    if not found:
+        return None
+    modal, modal_text = found
+    split = _split_grant(sent, modal_text)
+    if not split:
+        return None
+    pre, post = split
+    marked_weak = bool(re.search(WEAK, sent, re.IGNORECASE))
+    marked_strong = bool(re.search(STRONG, sent, re.IGNORECASE))
+    negated = bool(re.search(NEGATION, sent, re.IGNORECASE))
+    marked_cat = False
+    if cfg.get("markers"):
+        vm = re.search(cfg["verbs"], sent, re.IGNORECASE)
+        window = sent[max(0, vm.start() - 100):vm.end() + 100] if vm else sent
+        marked_cat = bool(re.search(cfg["markers"], window, re.IGNORECASE))
+    if needs_marker and not (marked_weak or marked_strong):
+        return None
+    if not needs_marker and not cfg.get("unmarked_ok") and not (marked_weak or marked_strong or negated or marked_cat):
+        return None
+    if re.search(DISQUALIFY, sent, re.IGNORECASE) and not marked_strong:
+        return None
+    core, conds = _split_conditions(post)
+    action, obj = _action_object(core)
+    party = _passive_party(post) or _party_from(pre)
+    return {
+        "party": party,
+        "modal": modal,
+        "action": action,
+        "object": obj,
+        "conditions": conds,
+        "polarity": "neg" if negated else "pos",
+        "verbatim": sent,
+    }
+
+
 def find_obligations(span: str, category: str) -> list[dict]:
     """Extract qualifying obligations for a category from a section span.
 
@@ -276,46 +356,16 @@ def find_obligations(span: str, category: str) -> list[dict]:
     needs_marker = cfg.get("needs_marker", True)
     out = []
     for sent in _sentences(span):
-        if not re.search(cfg["verbs"], sent, re.IGNORECASE):
+        hit = _match_sentence_obligation(sent, cfg, needs_marker=needs_marker)
+        if hit is not None:
+            out.append(hit)
             continue
-        if cfg.get("target") and not re.search(cfg["target"], sent, re.IGNORECASE):
-            continue
-        if cfg.get("exclude") and re.search(cfg["exclude"], sent, re.IGNORECASE):
-            continue
-        found = _find_modal(sent)
-        if not found:
-            continue
-        modal, modal_text = found
-        split = _split_grant(sent, modal_text)
-        if not split:
-            continue
-        pre, post = split
-        marked_weak = bool(re.search(WEAK, sent, re.IGNORECASE))
-        marked_strong = bool(re.search(STRONG, sent, re.IGNORECASE))
-        negated = bool(re.search(NEGATION, sent, re.IGNORECASE))
-        marked_cat = False
-        if cfg.get("markers"):
-            vm = re.search(cfg["verbs"], sent, re.IGNORECASE)
-            window = sent[max(0, vm.start() - 100):vm.end() + 100] if vm else sent
-            marked_cat = bool(re.search(cfg["markers"], window, re.IGNORECASE))
-        if needs_marker and not (marked_weak or marked_strong):
-            continue
-        if not needs_marker and not cfg.get("unmarked_ok") and not (marked_weak or marked_strong or negated or marked_cat):
-            continue
-        if re.search(DISQUALIFY, sent, re.IGNORECASE) and not marked_strong:
-            continue
-        core, conds = _split_conditions(post)
-        action, obj = _action_object(core)
-        party = _passive_party(post) or _party_from(pre)
-        out.append({
-            "party": party,
-            "modal": modal,
-            "action": action,
-            "object": obj,
-            "conditions": conds,
-            "polarity": "neg" if negated else "pos",
-            "verbatim": sent,
-        })
+        for variant in _dehomoglyph_variants(sent):
+            vhit = _match_sentence_obligation(variant, cfg, needs_marker=needs_marker)
+            if vhit is not None:
+                vhit["verbatim"] = sent
+                out.append(vhit)
+                break
     return out
 
 

@@ -162,13 +162,13 @@ _NOTICE_SH2B = (_NOTICE_NW + r"[^.]{0,120}?(?:of\s+not\s+less\s+than\s+|of\s+at\
 # Tier 0: the canonical non-renewal clause lives in the auto-renewal sentence.
 # Tier 1: renewal/term-scoped notice, excluding at-any-time (TFC) grants.
 # Tier 2: any termination notice (general-termination truths like Euromedia).
-_NOTICE_T0 = (_NOTICE_ATAR + _NOTICE_VETO + r"(?=[^.]*?" + _NOTICE_AUTOREN + r")"
+_NOTICE_T0 = (r"(?<![^.])" + _NOTICE_ATAR + _NOTICE_VETO + r"(?=[^.]*?" + _NOTICE_AUTOREN + r")"
               r"(?=[^.]*?" + _NOTICE_NONREN + r")"
               r"[^.]*?(" + _NOTICE_DUR + r")\s*" + _NOTICE_TAIL)
-_NOTICE_MAIN = (_NOTICE_ATAR + _NOTICE_VETO + r"(?=[^.]*?" + _NOTICE_REN + r")"
+_NOTICE_MAIN = (r"(?<![^.])" + _NOTICE_ATAR + _NOTICE_VETO + r"(?=[^.]*?" + _NOTICE_REN + r")"
                 r"[^.]*?(?:" + _NOTICE_SH1 + r"|" + _NOTICE_SH2 + r"|"
                 + _NOTICE_SH2B + r")")
-_NOTICE_ALT = (_NOTICE_VETO + r"[^.]*?(?:" + _NOTICE_SH1 + r"|" + _NOTICE_SH2 + r"|"
+_NOTICE_ALT = (r"(?<![^.])" + _NOTICE_VETO + r"[^.]*?(?:" + _NOTICE_SH1 + r"|" + _NOTICE_SH2 + r"|"
                + _NOTICE_SH2B + r")")
 _RENEW_VETO = r"(?![^.]*?(?:breach|cure|cured|curing|default\w*|failure\s+to))"
 _RENEW_PRE = r"(?:(?!(?:for|of|and|the|to|in|on|a|an|per|each|or|nor|successive)\s)\w+\s+)?"
@@ -321,21 +321,30 @@ class _TermEndCompute:
         if cur is not None and _re.match(r"(?i)^\s*perpetu\w*\s*$", cur):
             if not _PERPETUAL_VETO.search(cur_hit.get("verbatim") or ""):
                 return None  # literal perpetuity beats arithmetic (outside license/IP context)
-        start = (results.get("effective_date") or {}).get("value")
-        agree = (results.get("agreement_date") or {}).get("value")
+        start_hit = results.get("effective_date") or {}
+        agree_hit = results.get("agreement_date") or {}
+        start = start_hit.get("value")
+        agree = agree_hit.get("value")
+        start_conf = start_hit.get("confidence") or "high"
+        agree_conf = agree_hit.get("confidence") or "high"
         if not start and not agree:
             from qleric.core import query as _query
             from qleric.documents import Document as _Doc, Page as _Page
             sib_res = _query(_Doc(format="TXT", pages=[_Page(number=1, text=text)]),
                              self.sibling_fields(), None, deep=False)["fields"]
-            start = (sib_res.get("effective_date") or {}).get("value")
-            agree = (sib_res.get("agreement_date") or {}).get("value")
+            sib_eff = sib_res.get("effective_date") or {}
+            sib_agr = sib_res.get("agreement_date") or {}
+            start = sib_eff.get("value")
+            agree = sib_agr.get("value")
+            start_conf = sib_eff.get("confidence") or "high"
+            agree_conf = sib_agr.get("confidence") or "high"
         if not start and not agree:
             for spec in _START_MINE:
                 for rm in _re.finditer(spec["window"], text):
                     dm = _re.search(spec["pattern"], rm.group(0), _re.IGNORECASE)
                     if dm:
                         agree = dm.group(0)
+                        agree_conf = "low"
                         break
                 if agree:
                     break
@@ -352,7 +361,8 @@ class _TermEndCompute:
         if got3:
             return got3
         if start or agree:
-            got3 = _P.term_end(text, start, agree, return_tier=True)
+            got3 = _P.term_end(text, start, agree, return_tier=True,
+                               start_conf=start_conf, agree_conf=agree_conf)
             if got3:
                 return got3
         got = _P.indefinite_term(text, start, agree)
@@ -388,7 +398,9 @@ FIELDS = [
                  "perpetual", "extended", "extension", "expiry"],
      "retrieve": ["expiration date", "terminate on", "expires", "end of the term", "remain in effect until",
                   "perpetual", "initial term", "term of this agreement", "commence", "effective date",
-                  "anniversary", "duration of", "until terminated"],
+                  "anniversary", "duration of", "until terminated",
+                  "shall continue until", "shall terminate", "terminated by",
+                  "contract period", "support period", "concluding", "force or effect", "expiration of the"],
      "clean_context": clean_sec_context,
      "normalize": r"(\bperpetu(?:al(?:ly)?|ity)\b|" + _AGREE_DATE[1:],
      "clean": _clean_expiration,

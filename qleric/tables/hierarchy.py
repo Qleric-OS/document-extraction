@@ -1,0 +1,818 @@
+"""Hierarchical table-to-JSON, scale-unit captions, and footnote linking.
+
+Pure stdlib + internal ingest/tables modules: zero fitz, zero LLM, zero
+domain vocabulary. Transforms a raw Table or cross-page StitchedTable into
+lossless JSON with multi-level column header paths, quantized row-stub
+hierarchies, compound subtable splits, scale units, and linked footnotes.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+import re
+from statistics import median
+from typing import Any, Sequence
+
+from ..ingest.types import Document, Page, Table, TextBlock
+from .stitch import (
+    StitchedTable,
+    _cell_rect_bbox,
+    _flatten_header_cols,
+    _merge_label_wrap,
+    _page_height,
+    _split_header_and_body,
+    stitch_tables,
+)
+from .tables import _FOOTER_RE, _SUMMARY_RE, _is_data_row, _is_value_cell, _norm_key
+
+_CURRENCY_MAP = {
+    "$": "$",
+    "usd": "USD",
+    "us$": "USD",
+    "eur": "EUR",
+    "€": "EUR",
+    "gbp": "GBP",
+    "£": "GBP",
+    "cad": "CAD",
+    "c$": "CAD",
+    "jpy": "JPY",
+    "¥": "JPY",
+}
+_UNIT_MULT = {
+    "hundred": 100,
+    "hundreds": 100,
+    "thousand": 1_000,
+    "thousands": 1_000,
+    "million": 1_000_000,
+    "millions": 1_000_000,
+    "billion": 1_000_000_000,
+    "billions": 1_000_000_000,
+    "%": 0.01,
+    "percent": 0.01,
+    "percentage": 0.01,
+    "bps": 0.0001,
+    "basis points": 0.0001,
+}
+
+_UNIT_PATTERNS = (
+    # ($ in millions), (USD in thousands, except per share data)
+    re.compile(
+        r"(?i)\(\s*([$€£¥]|us\$|c\$|usd|eur|gbp|cad|jpy)?\s*in\s+"
+        r"(hundreds?|thousands?|millions?|billions?)(?:[^)]{0,60})\)"
+    ),
+    # (in $ millions), (in thousands), (amounts in EUR millions)
+    re.compile(
+        r"(?i)\(\s*(?:(?:amounts?|values?|figures?|numbers?)\s+)?in\s+"
+        r"([$€£¥]|us\$|c\$|usd|eur|gbp|cad|jpy)?\s*"
+        r"(hundreds?|thousands?|millions?|billions?)(?:[^)]{0,60})\)"
+    ),
+    # (USD millions), ($ thousands)
+    re.compile(
+        r"(?i)\(\s*([$€£¥]|us\$|c\$|usd|eur|gbp|cad|jpy)\s+"
+        r"(hundreds?|thousands?|millions?|billions?)(?:[^)]{0,60})\)"
+    ),
+    # Unparenthesized banner: Amounts in $ millions, Stated in thousands
+    re.compile(
+        r"(?i)(?:^|\b)(?:amounts?|values?|figures?)\s+(?:are\s+)?(?:stated\s+|expressed\s+|reported\s+)?in\s+"
+        r"([$€£¥]|us\$|c\$|usd|eur|gbp|cad|jpy)?\s*"
+        r"(hundreds?|thousands?|millions?|billions?)\b[^.\n]{0,50}"
+    ),
+    # (% of revenue), (in %), (in basis points)
+    re.compile(
+        r"(?i)\(\s*(?:in\s+)?(%|percent|percentage|bps|basis\s+points)(?:\s+of\s+[^)]{1,30})?\s*\)"
+    ),
+)
+_DOLLAR_NUM_UNIT_RE = re.compile(r"(?i)[$€£¥]\s*\d[\d,.]*\s*(?:hundred|thousand|million|billion)")
+
+_PANEL_RE = re.compile(r"(?i)^\s*(?:panel|part|schedule)\s+[A-Z0-9IVX]+\b")
+_TOTAL_PREFIX_RE = re.compile(r"(?i)^\s*(?:grand\s+|sub-?\s*)?totals?\b")
+_GRAND_TOTAL_RE = re.compile(r"(?i)^\s*grand\s+totals?\b")
+_SUBTOTAL_RE = re.compile(r"(?i)^\s*sub-?\s*totals?\b")
+_CONTINUATION_START_RE = re.compile(r"^(?!\([A-Za-z0-9]{1,2}\)\s)(?:[a-z(\[&,;]|(?i:and|or|of|for|to|in)\b)")
+_DATA_LIKE_CELL_RE = re.compile(r"^\s*(?:[<>≤≥≈±$€£¥+]?\s*\d|-\s*\d|\(\s*\d)")
+_YEAR_CELL_RE = re.compile(r"^\(?(?:19|20)\d{2}\)?$")
+_YEAR_LABEL_RE = re.compile(r"^\(?(?:19|20)\d{2}\)?(?:\s+[A-Za-z].*)?$")
+_CONTINUATION_END_RE = re.compile(r"(?:[-,&/]|\b(?:and|or|of|for|to|in|from|with|the))$", re.I)
+
+# Footnote patterns
+_ACCT_NEG_RE = re.compile(r"^\s*[-+$€£¥]?\s*\(\s*[\d,]+(?:\.\d+)?\s*%?\s*\)\s*$")
+_SUPERSCRIPT_CHARS = {"¹": "1", "²": "2", "³": "3", "⁴": "4", "⁵": "5", "⁶": "6", "⁷": "7", "⁸": "8", "⁹": "9"}
+_TRAIL_MARKER_RE = re.compile(
+    r"(?:^|\s|(?<=[^\d\s.,%]))(\(([1-9]|1\d|[a-h*])\)|\[([1-9]|1\d|[a-h*])\]|([*†‡])|([¹²³⁴⁵⁶⁷⁸⁹]+))\s*$"
+)
+_ONLY_MARKER_RE = re.compile(
+    r"^\s*(?:\(([1-9]|1\d|[a-h*])\)|\[([1-9]|1\d|[a-h*])\]|([*†‡])|([¹²³⁴⁵⁶⁷⁸⁹]+)|([1-9]|1\d))\s*$"
+)
+_FN_DEF_START_RE = re.compile(
+    r"^\s*(?:\(([1-9]|1\d|[a-h*])\)|\[([1-9]|1\d|[a-h*])\]|([*†‡])|([¹²³⁴⁵⁶⁷⁸⁹])|([1-9]|1\d)[.)])\s+(\S.*)$"
+)
+_FN_DEF_BARE_SUP_RE = re.compile(r"^\s*([1-9]|1\d)\s+([A-Za-z(].{5,})$")
+_FN_ANY_DEF_SPLIT_RE = re.compile(
+    r"(?:^|\n)\s*(?=(?:\([1-9]\)|\(1\d\)|\([a-h]\)|\[\d{1,2}\]|\[\*\]|\(\*\)|[*†‡]))"
+)
+_BARE_ATTACHED_SUP_RE = re.compile(r"(?<=[a-z)]{2})([1-9]|1\d)\s*$")
+_CLEAN_MARKER_TRAIL_RE = re.compile(
+    r"(?:\s*(?:\((?:[1-9]|1\d|[a-h*])\)|\[(?:[1-9]|1\d|[a-h*])\]|[*†‡]|[¹²³⁴⁵⁶⁷⁸⁹]+))+\s*$"
+)
+
+
+def _strip_trail_markers(s: str, *, bare_markers: Sequence[str] = ()) -> str:
+    cur = _CLEAN_MARKER_TRAIL_RE.sub("", (s or "")).strip()
+    for mk in bare_markers:
+        if mk and mk.isdigit():
+            m = _BARE_ATTACHED_SUP_RE.search(cur)
+            if m and m.group(1) == mk:
+                cur = cur[: m.start(1)].rstrip(" ,")
+    return cur
+
+
+def _parse_unit_match(text: str) -> dict[str, Any] | None:
+    s = " ".join((text or "").split())
+    if not s or len(s) > 120:
+        return None
+    if _DOLLAR_NUM_UNIT_RE.search(s):
+        return None
+    for pat in _UNIT_PATTERNS:
+        m = pat.search(s)
+        if not m:
+            continue
+        raw = m.group(0).strip()
+        groups = m.groups()
+        cur_raw = ""
+        unit_raw = ""
+        if len(groups) == 2:
+            cur_raw = (groups[0] or "").strip().lower()
+            unit_raw = (groups[1] or "").strip().lower()
+        elif len(groups) == 1:
+            unit_raw = re.sub(r"\s+", " ", (groups[0] or "").strip().lower())
+        mult = _UNIT_MULT.get(unit_raw)
+        if mult is None:
+            continue
+        currency = _CURRENCY_MAP.get(cur_raw) if cur_raw else None
+        if currency is None and "%" in unit_raw:
+            currency = "%"
+        return {
+            "raw": raw,
+            "currency": currency,
+            "unit": unit_raw,
+            "multiplier": mult,
+        }
+    return None
+
+
+def _all_table_boxes_by_page(doc: Document | None) -> dict[int, list[tuple[float, float, float, float]]]:
+    out: dict[int, list[tuple[float, float, float, float]]] = {}
+    if doc is None:
+        return out
+    for t in doc.tables:
+        bb = _cell_rect_bbox(t)
+        if bb is not None:
+            out.setdefault(t.page_number, []).append(bb)
+    return out
+
+
+def _extract_scale_unit(
+    header_rows: list[list[str]],
+    pages_by_num: dict[int, Page],
+    page_start: int,
+    bboxes_by_page: dict[int, tuple[float, float, float, float]],
+    all_tboxes: dict[int, list[tuple[float, float, float, float]]],
+) -> tuple[dict[str, Any] | None, list[list[str]]]:
+    """Detect currency/scale caption in page blocks above table or inside header rows."""
+    cleaned_headers = [list(r) for r in header_rows]
+    found: dict[str, Any] | None = None
+
+    # 1. Inspect header rows (strip standalone unit banner rows or col-0 unit annotation)
+    drop_rows: set[int] = set()
+    for ri, row in enumerate(cleaned_headers):
+        non_empty = [(j, c.strip()) for j, c in enumerate(row) if (c or "").strip()]
+        if not non_empty:
+            continue
+        first_txt = non_empty[0][1]
+        if all(txt.lower() == first_txt.lower() for _, txt in non_empty):
+            parsed = _parse_unit_match(first_txt)
+            if parsed is not None:
+                found = {**parsed, "page_number": page_start, "bbox": list(bboxes_by_page[page_start]) if page_start in bboxes_by_page else []}
+                if len(cleaned_headers) - len(drop_rows) > 1:
+                    drop_rows.add(ri)
+                continue
+        for j, txt in non_empty:
+            parsed = _parse_unit_match(txt)
+            if parsed is not None:
+                found = {**parsed, "page_number": page_start, "bbox": list(bboxes_by_page[page_start]) if page_start in bboxes_by_page else []}
+                if len(txt) == len(parsed["raw"]):
+                    cleaned_headers[ri][j] = ""
+                else:
+                    cleaned_headers[ri][j] = txt.replace(parsed["raw"], "").strip(" ,;:-")
+
+    if drop_rows:
+        cleaned_headers = [r for i, r in enumerate(cleaned_headers) if i not in drop_rows]
+
+    # 2. Inspect TextBlocks directly above table on page_start
+    page = pages_by_num.get(page_start)
+    tbox = bboxes_by_page.get(page_start)
+    if found is None and page is not None and page.blocks and tbox is not None:
+        tx0, ty0, tx1, _ = tbox
+        earlier_bottom = max(
+            (bb[3] for bb in all_tboxes.get(page_start, ()) if bb[3] <= ty0 - 2.0 and bb != tbox),
+            default=-1e9,
+        )
+        y_floor = max(earlier_bottom, ty0 - 110.0)
+        cands = [
+            b
+            for b in page.blocks
+            if b.text.strip()
+            and y_floor <= b.bbox[3] <= ty0 + 4.0
+            and b.bbox[2] >= tx0 - 25.0
+            and b.bbox[0] <= tx1 + 25.0
+        ]
+        # Prefer nearest block strictly above table top
+        cands.sort(key=lambda b: abs(ty0 - b.bbox[3]))
+        for b in cands:
+            parsed = _parse_unit_match(b.text)
+            if parsed is not None:
+                found = {**parsed, "page_number": page_start, "bbox": list(b.bbox)}
+                break
+
+    return found, cleaned_headers
+
+
+def _build_column_paths(header_rows: Sequence[Sequence[str]], ncol: int) -> tuple[list[list[str]], list[str]]:
+    if ncol <= 0:
+        return [], []
+    paths: list[list[str]] = []
+    for j in range(ncol):
+        path: list[str] = []
+        for r in header_rows:
+            seg = " ".join((r[j] if j < len(r) else "").split()).strip()
+            if seg and (not path or path[-1].lower() != seg.lower()):
+                path.append(seg)
+        if not path:
+            path = ["label"] if j == 0 else [f"col_{j}"]
+        paths.append(path)
+
+    keys: list[str] = []
+    taken: set[str] = set()
+    for j, path in enumerate(paths):
+        base = " / ".join(path) if path else (f"col_{j}" if j > 0 else "label")
+        k, n = base, 2
+        while k in taken:
+            k = f"{base} ({n})"
+            n += 1
+        taken.add(k)
+        keys.append(k)
+    return paths, keys
+
+
+def _row_stub_geometry(
+    ri: int,
+    raw_label: str,
+    cells: Sequence[Sequence[list[float]]],
+    page: Page | None,
+) -> tuple[float, float, float, bool, list[float]]:
+    """Return ``(text_x0, cell_x0, font_size, bold, cell0_bbox)`` for col 0 of a body row."""
+    cb = list(cells[ri][0]) if ri < len(cells) and cells[ri] and len(cells[ri][0]) == 4 else []
+    lead_spaces = len(raw_label) - len(raw_label.lstrip(" "))
+    if page is not None and page.blocks and cb:
+        inside = [
+            b
+            for b in page.blocks
+            if b.text.strip()
+            and (b.bbox[0] + b.bbox[2]) / 2.0 >= cb[0] - 2.0
+            and (b.bbox[0] + b.bbox[2]) / 2.0 <= cb[2] + 2.0
+            and (b.bbox[1] + b.bbox[3]) / 2.0 >= cb[1] - 2.0
+            and (b.bbox[1] + b.bbox[3]) / 2.0 <= cb[3] + 2.0
+        ]
+        if inside:
+            text_x0 = min(b.bbox[0] for b in inside)
+            fs_vals = [b.font_size for b in inside if b.font_size > 0]
+            fs = median(fs_vals) if fs_vals else 9.0
+            is_bold = any(b.bold for b in inside)
+            return text_x0, cb[0], fs, is_bold, cb
+    cell_x0 = cb[0] if cb else 0.0
+    return cell_x0 + lead_spaces * 3.0, cell_x0, 9.0, False, cb
+
+
+def _cluster_indent_tiers(rel_xs: Sequence[float], quantum: float) -> list[int]:
+    if not rel_xs:
+        return []
+    uniq = sorted(set(round(x, 2) for x in rel_xs))
+    tier_centers: list[float] = [uniq[0]]
+    for x in uniq[1:]:
+        if x - tier_centers[-1] > quantum:
+            tier_centers.append(x)
+    tiers: list[int] = []
+    for x in rel_xs:
+        best_i = min(range(len(tier_centers)), key=lambda i: abs(x - tier_centers[i]))
+        tiers.append(best_i)
+    return tiers
+
+
+def _parse_footnote_defs(
+    pages_by_num: dict[int, Page],
+    bboxes_by_page: dict[int, tuple[float, float, float, float]],
+    all_tboxes: dict[int, list[tuple[float, float, float, float]]],
+    body_fs: float,
+) -> dict[str, dict[str, Any]]:
+    """Collect structured footnote definitions directly beneath each page slice of a table."""
+    defs: dict[str, dict[str, Any]] = {}
+    for pg_no, tbox in sorted(bboxes_by_page.items()):
+        page = pages_by_num.get(pg_no)
+        if page is None or not page.blocks:
+            continue
+        ph = _page_height(page)
+        tx0, ty0, tx1, ty1 = tbox
+        later_top = min(
+            (bb[1] for bb in all_tboxes.get(pg_no, ()) if bb[1] >= ty1 - 1.0 and bb != tbox),
+            default=1e9,
+        )
+        y_ceil = min(ty1 + 260.0, later_top, 0.945 * ph)
+        below = [
+            b
+            for b in page.blocks
+            if b.text.strip()
+            and b.bbox[1] >= ty1 - 2.0
+            and b.bbox[3] <= y_ceil
+            and b.bbox[2] >= tx0 - 30.0
+            and b.bbox[0] <= tx1 + 30.0
+        ]
+        below.sort(key=lambda b: (round(b.bbox[1], 1), b.bbox[0]))
+
+        active_key: str | None = None
+        for b in below:
+            txt = " ".join(b.text.split())
+            if not txt:
+                continue
+            if b.font_size >= max(body_fs + 1.0, 11.5) and len(txt.split()) <= 10:
+                break  # major section heading ends footnote region
+
+            # Handle multi-line block containing multiple notes separated by newlines
+            sub_chunks = [c.strip() for c in _FN_ANY_DEF_SPLIT_RE.split(b.text.strip()) if c.strip()]
+            if len(sub_chunks) > 1:
+                for chunk in sub_chunks:
+                    c_flat = " ".join(chunk.split())
+                    m = _FN_DEF_START_RE.match(c_flat)
+                    if m:
+                        raw_m = next(g for g in m.groups()[:-1] if g is not None)
+                        canon = _SUPERSCRIPT_CHARS.get(raw_m, raw_m.lower())
+                        body_txt = m.group(m.lastindex or len(m.groups())).strip()
+                        if len(body_txt) >= 6 and re.search(r"[A-Za-z]{2,}", body_txt):
+                            defs[canon] = {
+                                "marker": canon,
+                                "text": body_txt,
+                                "page_number": pg_no,
+                                "bbox": list(b.bbox),
+                            }
+                            active_key = canon
+                continue
+
+            m = _FN_DEF_START_RE.match(txt)
+            if not m and b.font_size > 0 and b.font_size <= max(body_fs - 0.5, 9.0):
+                m = _FN_DEF_BARE_SUP_RE.match(txt)
+            if m:
+                raw_m = next(g for g in m.groups()[:-1] if g is not None)
+                canon = _SUPERSCRIPT_CHARS.get(raw_m, raw_m.lower())
+                body_txt = m.group(len(m.groups())).strip()
+                if len(body_txt) >= 6 and re.search(r"[A-Za-z]{2,}", body_txt):
+                    defs[canon] = {
+                        "marker": canon,
+                        "text": body_txt,
+                        "page_number": pg_no,
+                        "bbox": list(b.bbox),
+                    }
+                    active_key = canon
+                else:
+                    active_key = None
+            elif active_key and active_key in defs:
+                prev_bb = defs[active_key]["bbox"]
+                if b.bbox[1] - prev_bb[3] <= max(14.0, 1.8 * max(b.font_size, 8.0)):
+                    defs[active_key]["text"] = f"{defs[active_key]['text']} {txt}".strip()
+                    defs[active_key]["bbox"] = [
+                        round(min(prev_bb[0], b.bbox[0]), 2),
+                        round(min(prev_bb[1], b.bbox[1]), 2),
+                        round(max(prev_bb[2], b.bbox[2]), 2),
+                        round(max(prev_bb[3], b.bbox[3]), 2),
+                    ]
+                else:
+                    active_key = None
+    return defs
+
+
+def _cell_footnote_markers(
+    cell_text: str,
+    cell_bbox: Sequence[float],
+    page: Page | None,
+    fn_defs: dict[str, dict[str, Any]],
+) -> list[str]:
+    """Return resolved footnote marker keys for one cell, never confusing accounting negatives."""
+    s = (cell_text or "").strip()
+    if not s or not fn_defs:
+        return []
+    if _ACCT_NEG_RE.match(s):
+        return []
+
+    found: list[str] = []
+    # 1. Iterative trailing marker scan on cell text
+    cur = s
+    for _ in range(4):
+        m = _TRAIL_MARKER_RE.search(cur)
+        if m:
+            prefix = cur[: m.start()].strip()
+            if not prefix:
+                break  # never match a standalone parenthesized marker without cell content
+            tok = next((g for g in m.groups() if g is not None), "")
+            tok_clean = tok.strip("()[] ")
+            if len(tok_clean) > 1 and all(ch in _SUPERSCRIPT_CHARS for ch in tok_clean):
+                cands = [_SUPERSCRIPT_CHARS[ch] for ch in tok_clean]
+            else:
+                cands = [_SUPERSCRIPT_CHARS.get(tok_clean, tok_clean.lower())]
+            matched_here = [c for c in cands if c in fn_defs]
+            if not matched_here:
+                break
+            for c in reversed(matched_here):
+                if c not in found:
+                    found.insert(0, c)
+            cur = prefix.rstrip(" ,")
+            continue
+        m_att = _BARE_ATTACHED_SUP_RE.search(cur)
+        if m_att and m_att.group(1) in fn_defs:
+            mk = m_att.group(1)
+            if mk not in found:
+                found.insert(0, mk)
+            cur = cur[: m_att.start(1)].rstrip()
+            continue
+        break
+
+    # 2. Geometric superscript check using Page.blocks inside cell_bbox
+    if page is not None and page.blocks and len(cell_bbox) == 4:
+        cx0, cy0, cx1, cy1 = cell_bbox
+        inside = [
+            b
+            for b in page.blocks
+            if b.text.strip()
+            and (b.bbox[0] + b.bbox[2]) / 2.0 >= cx0 - 2.0
+            and (b.bbox[0] + b.bbox[2]) / 2.0 <= cx1 + 2.0
+            and (b.bbox[1] + b.bbox[3]) / 2.0 >= cy0 - 2.0
+            and (b.bbox[1] + b.bbox[3]) / 2.0 <= cy1 + 2.0
+        ]
+        if len(inside) >= 2:
+            main_blocks = [b for b in inside if not _ONLY_MARKER_RE.match(b.text)]
+            if main_blocks:
+                main_fs = max(b.font_size for b in main_blocks)
+                main_y1 = median(b.bbox[3] for b in main_blocks)
+                for b in inside:
+                    m_sup = _ONLY_MARKER_RE.match(b.text)
+                    if not m_sup:
+                        continue
+                    is_super = (b.font_size > 0 and b.font_size < 0.85 * main_fs) or (
+                        b.bbox[3] < main_y1 - 1.2
+                    )
+                    if not is_super:
+                        continue
+                    raw_tok = next(g for g in m_sup.groups() if g is not None)
+                    cands = (
+                        [_SUPERSCRIPT_CHARS[ch] for ch in raw_tok]
+                        if all(ch in _SUPERSCRIPT_CHARS for ch in raw_tok)
+                        else [_SUPERSCRIPT_CHARS.get(raw_tok, raw_tok.lower())]
+                    )
+                    for c in cands:
+                        if c in fn_defs and c not in found:
+                            found.append(c)
+    return found
+
+
+def _row_has_data(row: Sequence[str], clean_lbl: str) -> bool:
+    for c in row[1:]:
+        cs = (c or "").strip()
+        if not cs:
+            continue
+        if _norm_key(cs) == _norm_key(clean_lbl) and clean_lbl:
+            continue
+        return True
+    return False
+
+
+def _matches_ancestor(target_norm: str, anc_label: str) -> bool:
+    an = _norm_key(anc_label)
+    if not target_norm or not an:
+        return False
+    return target_norm == an or target_norm in an or an in target_norm
+
+
+def table_to_json(
+    table: Table | StitchedTable,
+    doc: Document | None = None,
+) -> dict[str, Any]:
+    """Convert a Table or StitchedTable into lossless hierarchical JSON at $0."""
+    if isinstance(table, StitchedTable):
+        raw_headers = [list(r) for r in table.header_rows]
+        body_rows = [list(r) for r in table.rows]
+        body_cells = [list(r) for r in table.cells]
+        row_pages = list(table.row_pages)
+        bboxes_by_page = dict(table.bboxes_by_page or {})
+        pages = list(table.pages)
+        page_start, page_end = table.page_start, table.page_end
+        stitched_count = len(table.source_indices)
+        continued_cap = table.continued_caption
+    else:
+        raw_h = [str(c or "") for c in (table.headers or ())]
+        raw_r = [[str(c or "") for c in r] for r in (table.rows or ())]
+        raw_headers, body_rows, n_fused = _split_header_and_body(raw_h, raw_r)
+        raw_cells = [list(r) for r in (table.cells or ())]
+        body_cells = raw_cells[n_fused:] if raw_h else raw_cells
+        row_pages = [table.page_number] * len(body_rows)
+        bb = _cell_rect_bbox(table)
+        bboxes_by_page = {table.page_number: bb} if bb is not None else {}
+        pages = [table.page_number]
+        page_start = page_end = table.page_number
+        stitched_count = 1
+        continued_cap = None
+
+    pages_by_num = {p.number: p for p in doc.pages} if doc is not None else {}
+    all_tboxes = _all_table_boxes_by_page(doc)
+
+    # 1. Scale / unit caption extraction & header cleanup
+    scale_unit, clean_headers = _extract_scale_unit(
+        raw_headers, pages_by_num, page_start, bboxes_by_page, all_tboxes
+    )
+    ncol = max(
+        [len(r) for r in clean_headers] + [len(r) for r in body_rows],
+        default=0,
+    )
+    col_paths, col_keys = _build_column_paths(clean_headers, ncol)
+
+    # 2. Recover per-row stub indent geometry and collapse wrapped 2nd-line continuations
+    geoms: list[tuple[float, float, float, bool, list[float]]] = []
+    rel_by_page: dict[int, list[float]] = {}
+    font_sizes: list[float] = []
+    for ri, row in enumerate(body_rows):
+        pg_no = row_pages[ri] if ri < len(row_pages) else page_start
+        lbl = row[0] if row else ""
+        gx0, cx0, fs, is_bold, cb = _row_stub_geometry(
+            ri, lbl, body_cells, pages_by_num.get(pg_no)
+        )
+        rel = max(0.0, gx0 - cx0)
+        geoms.append((rel, fs, 1.0 if is_bold else 0.0, is_bold, cb))
+        rel_by_page.setdefault(pg_no, []).append(rel)
+        if fs > 0:
+            font_sizes.append(fs)
+
+    med_fs = median(font_sizes) if font_sizes else 9.0
+    quantum = max(3.0, 0.35 * med_fs)
+    base_rel_by_page = {pg: min(xs) for pg, xs in rel_by_page.items() if xs}
+
+    merged_rows: list[list[str]] = []
+    merged_cells: list[list[list[float]]] = []
+    merged_pages: list[int] = []
+    merged_indents: list[float] = []
+    merged_bold: list[bool] = []
+
+    for ri, row in enumerate(body_rows):
+        pg_no = row_pages[ri] if ri < len(row_pages) else page_start
+        rel, _, _, is_bold, _ = geoms[ri]
+        eff_indent = max(0.0, rel - base_rel_by_page.get(pg_no, 0.0))
+        lbl = (row[0] if row else "").strip()
+        cells_ri = body_cells[ri] if ri < len(body_cells) else []
+        clean_lbl = _strip_trail_markers(lbl)
+
+        is_wrap = False
+        if (
+            merged_rows
+            and lbl
+            and not _row_has_data(row, clean_lbl)
+            and not _SUMMARY_RE.match(clean_lbl)
+            and not _TOTAL_PREFIX_RE.match(clean_lbl)
+            and not _PANEL_RE.match(clean_lbl)
+        ):
+            prev_row = merged_rows[-1]
+            prev_clean = _strip_trail_markers(prev_row[0] if prev_row else "")
+            prev_has_vals = _row_has_data(prev_row, prev_clean)
+            if prev_has_vals and not _SUMMARY_RE.match(prev_clean) and not _TOTAL_PREFIX_RE.match(prev_clean):
+                if _CONTINUATION_START_RE.match(lbl) or _CONTINUATION_END_RE.search(prev_row[0] or ""):
+                    is_wrap = True
+                elif not is_bold and eff_indent > merged_indents[-1] + 2.0:
+                    # Only merge deeper non-bold orphan line if next row doesn't nest beneath it
+                    nxt_indent = (
+                        max(0.0, geoms[ri + 1][0] - base_rel_by_page.get(row_pages[ri + 1], 0.0))
+                        if ri + 1 < len(body_rows)
+                        else 0.0
+                    )
+                    if nxt_indent <= eff_indent + 1.0:
+                        is_wrap = True
+
+        if is_wrap:
+            merged_rows[-1][0] = _merge_label_wrap(merged_rows[-1][0], lbl)
+            if merged_cells[-1] and len(merged_cells[-1][0]) == 4 and cells_ri and len(cells_ri[0]) == 4:
+                b0, b1 = merged_cells[-1][0], cells_ri[0]
+                if merged_pages[-1] == pg_no:
+                    merged_cells[-1][0] = [
+                        min(b0[0], b1[0]),
+                        min(b0[1], b1[1]),
+                        max(b0[2], b1[2]),
+                        max(b0[3], b1[3]),
+                    ]
+            continue
+
+        merged_rows.append(list(row))
+        merged_cells.append(list(cells_ri))
+        merged_pages.append(pg_no)
+        merged_indents.append(eff_indent)
+        merged_bold.append(is_bold)
+
+    # 3. Parse footnote definitions directly beneath the table
+    fn_defs = _parse_footnote_defs(pages_by_num, bboxes_by_page, all_tboxes, med_fs)
+
+    # 4. Quantize row indent tiers & emit compound subtables + hierarchical rows
+    tiers = _cluster_indent_tiers(merged_indents, quantum)
+    rows_out: list[dict[str, Any]] = []
+    subtables_out: list[dict[str, Any]] = []
+    used_fn_keys: set[str] = set()
+
+    stack: list[tuple[int, str, str]] = []
+    cur_col_paths = col_paths
+    cur_col_keys = col_keys
+    cur_sub_id = 0
+    cur_sub_title: str | None = None
+    cur_sub_row_indices: list[int] = []
+    sub_start_paths = col_paths
+    data_count_in_sub = 0
+
+    def _flush_subtable() -> None:
+        if cur_sub_row_indices or cur_sub_title is not None:
+            subtables_out.append({
+                "index": cur_sub_id,
+                "title": cur_sub_title,
+                "column_paths": sub_start_paths,
+                "row_indices": list(cur_sub_row_indices),
+            })
+
+    i = 0
+    while i < len(merged_rows):
+        row = merged_rows[i]
+        cells_i = merged_cells[i]
+        pg_no = merged_pages[i]
+        lvl = tiers[i] if i < len(tiers) else 0
+        raw_lbl = (row[0] if row else "").strip()
+        clean_lbl = _strip_trail_markers(raw_lbl)
+        has_data = _row_has_data(row, clean_lbl)
+
+        # Compound check A: explicit Panel / Part / Schedule divider
+        if not has_data and clean_lbl and _PANEL_RE.match(clean_lbl):
+            if cur_sub_row_indices or cur_sub_title is not None:
+                _flush_subtable()
+                cur_sub_id += 1
+                cur_sub_row_indices = []
+            cur_sub_title = clean_lbl
+            sub_start_paths = cur_col_paths
+            stack.clear()
+            data_count_in_sub = 0
+            i += 1
+            continue
+
+        # Compound check B: internal header band row (>= 2 filled header cells, followed by data)
+        non_empty_cols = [c.strip() for c in row if (c or "").strip()]
+        has_scientific_data = any(
+            _DATA_LIKE_CELL_RE.match(c.strip())
+            and not _YEAR_CELL_RE.match(c.strip())
+            and not _YEAR_LABEL_RE.match(c.strip())
+            for c in row[1:]
+            if c and c.strip()
+        )
+        if (
+            data_count_in_sub >= 2
+            and len(non_empty_cols) >= 2
+            and not _is_data_row(row)
+            and not has_scientific_data
+            and not _SUMMARY_RE.match(clean_lbl)
+            and not _TOTAL_PREFIX_RE.match(clean_lbl)
+            and i + 1 < len(merged_rows)
+            and _is_data_row(merged_rows[i + 1])
+        ):
+            _flush_subtable()
+            cur_sub_id += 1
+            cur_sub_row_indices = []
+            cur_sub_title = None
+            cur_col_paths, cur_col_keys = _build_column_paths([row], ncol)
+            sub_start_paths = cur_col_paths
+            stack.clear()
+            data_count_in_sub = 0
+            i += 1
+            continue
+
+        # Determine row kind and update hierarchy stack
+        is_tot_name = bool(
+            _SUMMARY_RE.match(clean_lbl)
+            or _TOTAL_PREFIX_RE.match(clean_lbl)
+        )
+        if not has_data:
+            kind = "total" if is_tot_name else "section"
+        elif _GRAND_TOTAL_RE.match(clean_lbl):
+            kind = "total"
+        elif _SUBTOTAL_RE.match(clean_lbl) or _TOTAL_PREFIX_RE.match(clean_lbl):
+            kind = "subtotal" if _SUBTOTAL_RE.match(clean_lbl) else "total"
+        else:
+            kind = "data"
+
+        if kind == "section":
+            while stack and stack[-1][0] >= lvl:
+                stack.pop()
+            row_path = [e[2] for e in stack] + ([clean_lbl] if clean_lbl else [])
+            if clean_lbl:
+                stack.append((lvl, "section", clean_lbl))
+        elif kind in ("subtotal", "total"):
+            if _GRAND_TOTAL_RE.match(clean_lbl):
+                row_path = [clean_lbl]
+                stack.clear()
+            else:
+                target = _TOTAL_PREFIX_RE.sub("", clean_lbl).strip(" :-")
+                target_norm = _norm_key(target)
+                matched_idx = None
+                if target_norm:
+                    for idx_s in range(len(stack) - 1, -1, -1):
+                        if _matches_ancestor(target_norm, stack[idx_s][2]):
+                            matched_idx = idx_s
+                            break
+                if matched_idx is not None:
+                    row_path = [e[2] for e in stack[:matched_idx]] + ([clean_lbl] if clean_lbl else [])
+                    stack = stack[:matched_idx]
+                else:
+                    while stack and (stack[-1][0] > lvl or (stack[-1][0] == lvl and stack[-1][1] == "data")):
+                        stack.pop()
+                    row_path = [e[2] for e in stack] + ([clean_lbl] if clean_lbl else [])
+                    if stack and stack[-1][0] >= lvl:
+                        stack.pop()
+        else:
+            # Data row: pop prior data entries >= lvl (and any section strictly deeper > lvl)
+            while stack and (stack[-1][0] > lvl or (stack[-1][0] == lvl and stack[-1][1] == "data")):
+                stack.pop()
+            row_path = [e[2] for e in stack] + ([clean_lbl] if clean_lbl else [])
+            if clean_lbl:
+                stack.append((lvl, "data", clean_lbl))
+            data_count_in_sub += 1
+
+        # Cell values + per-cell footnote resolution
+        pg_obj = pages_by_num.get(pg_no)
+        row_footnotes: list[str] = []
+        values_dict: dict[str, Any] = {}
+        cell_bboxes_map: dict[str, list[float]] = {}
+        row_clean_lbl = clean_lbl
+        for j in range(ncol):
+            key = cur_col_keys[j] if j < len(cur_col_keys) else (f"col_{j}" if j > 0 else "label")
+            val = (row[j] if j < len(row) else "").strip()
+            cb = cells_i[j] if j < len(cells_i) else []
+            fns = _cell_footnote_markers(val, cb, pg_obj, fn_defs)
+            for mk in fns:
+                if mk not in row_footnotes:
+                    row_footnotes.append(mk)
+                used_fn_keys.add(mk)
+            cleaned_cell = _strip_trail_markers(val, bare_markers=fns) if fns else val
+            values_dict[key] = cleaned_cell
+            if j == 0:
+                row_clean_lbl = cleaned_cell
+            if cb:
+                cell_bboxes_map[key] = list(cb)
+
+        if row_clean_lbl != clean_lbl:
+            clean_lbl = row_clean_lbl
+            if row_path:
+                row_path[-1] = clean_lbl
+            if stack and stack[-1][2] != clean_lbl:
+                stack[-1] = (stack[-1][0], stack[-1][1], clean_lbl)
+
+        row_idx_out = len(rows_out)
+        cur_sub_row_indices.append(row_idx_out)
+        rows_out.append({
+            "kind": kind,
+            "subtable_index": cur_sub_id,
+            "page_number": pg_no,
+            "indent_level": lvl,
+            "label": clean_lbl,
+            "row_path": row_path,
+            "values": values_dict,
+            "bboxes": cell_bboxes_map,
+            "footnotes": row_footnotes,
+        })
+        i += 1
+
+    _flush_subtable()
+
+    footnotes_out = {k: fn_defs[k] for k in sorted(used_fn_keys) if k in fn_defs}
+    return {
+        "page_start": page_start,
+        "page_end": page_end,
+        "pages": pages,
+        "stitched_count": stitched_count,
+        "continued_caption": continued_cap,
+        "scale_unit": scale_unit,
+        "column_paths": col_paths,
+        "columns": col_keys,
+        "rows": rows_out,
+        "subtables": subtables_out,
+        "footnotes": footnotes_out,
+        "bboxes_by_page": {str(k): list(v) for k, v in bboxes_by_page.items()},
+    }
+
+
+def tables_to_json(doc: Document) -> list[dict[str, Any]]:
+    """Stitch multi-page tables in ``doc`` and convert each to hierarchical JSON."""
+    stitched = stitch_tables(doc)
+    return [table_to_json(tbl, doc=doc) for tbl in stitched]

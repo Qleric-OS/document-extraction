@@ -41,6 +41,8 @@ class ComputeHook(Protocol):
 
     def is_echo(self, value: str | None, starts: list[str | None]) -> bool: ...
 
+    def apply_delta(self, base_value: str, delta_span: str) -> str | None: ...
+
 
 class _BaseSpec(TypedDict, total=False):
     name: str
@@ -68,6 +70,9 @@ class LocalSpanSpec(_BaseSpec, total=False):
     compute: ComputeHook
     retrieve: list[str]
     clean_context: Callable[[str], str]
+    nullable: bool
+    escalate_miss: bool
+    context_budget: int
 
 
 class SectionSpec(_BaseSpec, total=False):
@@ -80,12 +85,16 @@ class SectionSpec(_BaseSpec, total=False):
     qualify: str | Callable[[str], bool]
     reassemble: bool
     fallback: Callable[[str], str | None]
+    compute: ComputeHook
     normalize: str | None
     normalize_alt: list[str]
     strip: list[str]
     clean: Callable[[str | None], str | None] | None
     retrieve: list[str]
     clean_context: Callable[[str], str]
+    nullable: bool
+    escalate_miss: bool
+    context_budget: int
 
 
 class TableSpec(_BaseSpec, total=False):
@@ -118,6 +127,7 @@ class LlmSpec(_BaseSpec, total=False):
     multi: bool
     spans: int
     nullable: bool
+    context_budget: int
 
 
 class KvSpec(_BaseSpec, total=False):
@@ -137,6 +147,9 @@ class KvSpec(_BaseSpec, total=False):
     clean: Callable[[str | None], str | None] | None
     retrieve: list[str]
     clean_context: Callable[[str], str]
+    nullable: bool
+    escalate_miss: bool
+    context_budget: int
 
 
 FieldSpec = LocalSpanSpec | SectionSpec | TableSpec | PiiSpec | LlmSpec | KvSpec
@@ -149,20 +162,23 @@ LOCAL_SPAN_KEYS = COMMON_KEYS | RETRIEVE_BASE | NORM_KEYS | frozenset({
     "anchors", "match_first", "value_first", "share_value",
     "reject", "reject_span", "headings", "couple", "demote",
     "resolve", "tie_break", "anchor_exclude", "compute",
+    "nullable", "escalate_miss", "context_budget",
 })
 SECTION_KEYS = COMMON_KEYS | RETRIEVE_BASE | NORM_KEYS | frozenset({
     "section", "anchors", "threshold", "member", "heading",
-    "exclude", "qualify", "reassemble", "fallback",
+    "exclude", "qualify", "reassemble", "fallback", "compute",
 })
 TABLE_KEYS = COMMON_KEYS | frozenset({"columns", "label_columns", "series", "footer_re", "all_columns"})
 PII_KEYS = COMMON_KEYS | frozenset({"pattern", "exclude_fields"})
 LLM_KEYS = COMMON_KEYS | RETRIEVE_BASE | NORM_KEYS | frozenset({
     "escalate", "radius", "overlap", "nopick", "prefer_figures",
     "substance_key", "picks", "multi", "spans", "nullable",
+    "context_budget",
 })
 KV_KEYS = COMMON_KEYS | RETRIEVE_BASE | NORM_KEYS | frozenset({
     "anchors", "directions", "max_dx", "max_dy", "y_tol", "x_tol",
     "multiline", "max_lines", "pages", "reject",
+    "nullable", "escalate_miss", "context_budget",
 })
 
 VALID_STRATEGIES = frozenset({"local", "table", "pii", "llm", "kv"})
@@ -200,12 +216,19 @@ def validate_field(field: dict[str, Any]) -> None:
     if "tie_break" in field and field["tie_break"] not in VALID_TIE_BREAKS:
         raise ValueError(f"field {name!r}: invalid tie_break {field['tie_break']!r}")
     if "compute" in field and field["compute"] is not None:
-        if not hasattr(field["compute"], "compute_single"):
-            raise ValueError(f"field {name!r}: compute hook must implement compute_single()")
+        comp = field["compute"]
+        if not (hasattr(comp, "compute_single") or hasattr(comp, "apply_delta")):
+            raise ValueError(f"field {name!r}: compute hook must implement compute_single() or apply_delta()")
     if strategy == "kv" and "directions" in field:
         dirs = field["directions"]
         if not isinstance(dirs, (list, tuple)) or any(d not in VALID_KV_DIRECTIONS for d in dirs):
             raise ValueError(f"field {name!r}: invalid directions {dirs!r}")
+    if "escalate_miss" in field and not isinstance(field["escalate_miss"], bool):
+        raise ValueError(f"field {name!r}: invalid escalate_miss {field['escalate_miss']!r}")
+    if "context_budget" in field:
+        cb = field["context_budget"]
+        if not isinstance(cb, int) or isinstance(cb, bool) or cb <= 0:
+            raise ValueError(f"field {name!r}: invalid context_budget {cb!r}")
 
 
 def validate_fields(fields: list[dict[str, Any]]) -> None:

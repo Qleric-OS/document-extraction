@@ -2,17 +2,29 @@
 from __future__ import annotations
 
 from .docx import parse_docx
+from .ocr import OcrEngine, parse_image
 from .pdf import parse_pdf
 from .types import Document
 
+_IMAGE_EXTS = frozenset({"png", "jpg", "jpeg", "tif", "tiff", "bmp", "webp"})
 
-def parse(data: bytes, extension: str, ocr_lang: str = "eng") -> Document:
+
+def parse(
+    data: bytes,
+    extension: str,
+    ocr_lang: str = "eng",
+    *,
+    lazy: bool = False,
+    ocr_engine: OcrEngine | None = None,
+) -> Document:
     ext = extension.lower().lstrip(".")
     if ext == "pdf":
-        return parse_pdf(data, ocr_lang)
+        return parse_pdf(data, ocr_lang, lazy=lazy, ocr_engine=ocr_engine)
     if ext == "docx":
-        try:
-            return parse_docx(data)
-        except ImportError:
-            raise ValueError("python-docx not installed; pip install python-docx for DOCX support.")
+        return parse_docx(data)
+    if ext in ("html", "htm", "xhtml"):
+        from .html import parse_html
+        return parse_html(data)
+    if ext in _IMAGE_EXTS:
+        return parse_image(data, ext, ocr_lang, ocr_engine=ocr_engine)
     raise ValueError(f"Unsupported extension: {extension}")

@@ -4,12 +4,12 @@ Canonical home is qleric.ingest; this module is a backward-compatible shim.
 """
 from __future__ import annotations
 
-from .ingest import (Document, EncryptedPDF, ImagePlacement, IngestError, NoTextLayer,
-                     Page, PageImages, Provenance, Table, TextBlock)
+from .ingest import (Document, EncryptedPDF, ImagePlacement, IngestError, LowQualityScan,
+                     NoTextLayer, Page, PageImages, Provenance, Table, TextBlock)
 from .ingest.api import parse
 from .ingest.docx import parse_docx
 from .ingest.pdf import parse_pdf
 
 __all__ = ["Document", "EncryptedPDF", "ImagePlacement", "IngestError",
-           "NoTextLayer", "Page", "PageImages", "Provenance", "Table", "TextBlock",
-           "parse", "parse_docx", "parse_pdf"]
+           "LowQualityScan", "NoTextLayer", "Page", "PageImages", "Provenance",
+           "Table", "TextBlock", "parse", "parse_docx", "parse_pdf"]

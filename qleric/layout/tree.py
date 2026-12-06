@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 import re
 
 from ..ingest.types import Document, TextBlock
+from .reading import order_blocks
 
 
 @dataclass
@@ -39,6 +40,10 @@ _DECIMAL_RE = re.compile(r"^(\d+(?:\.\d+){0,3})\.?\s+((?:[A-Z]|\d+(?:st|nd|rd|th
 _LABELED_RE = re.compile(
     r"^((?i:Part|Chapter|Article|Section|Clause|Item|Appendix|Schedule|Exhibit))\s+"
     r"([IVXLC]+|\d+(?:\.\d+)*|[A-Z])\.?\s*(?:[:\-—.]\s*|\s+)?(.*)$"
+)
+_SECT_SIGN_RE = re.compile(r"^§+\s*(\d+(?:\.\d+)*(?:-\d+)?(?:[a-z]\d*(?:-\d+)?)?)\.?\s*(.*)$")
+_ID_PREFIX_RE = re.compile(
+    r"^(?:part|chapter|article|art\.?|section|sec\.?|clause|item|appendix|schedule|exhibit|paragraph|para\.?|rule|§+)\s*(?:no\.?\s*)?"
 )
 _ROMAN_RE = re.compile(r"^([IVX]{1,5})\.\s+([A-Z][^\n]*)$")
 _LETTER_RE = re.compile(r"^([A-Z](?:\.\d+)*)\.?\s+([A-Z][A-Za-z0-9][^\n]*)$")
@@ -147,14 +152,14 @@ def _looks_heading_seed(blk: TextBlock, body_fs: float) -> bool:
         return False
     if blk.font_size >= body_fs + 0.5 or blk.bold:
         return True
-    if _DECIMAL_RE.match(t) or _LABELED_RE.match(t) or _ROMAN_RE.match(t) or _LETTER_RE.match(t):
+    if _DECIMAL_RE.match(t) or _LABELED_RE.match(t) or _ROMAN_RE.match(t) or _LETTER_RE.match(t) or _SECT_SIGN_RE.match(t):
         return len(t.split()) <= 10
     return False
 
 
 def _starts_new_heading(text: str) -> bool:
     t = text.strip()
-    return bool(_DECIMAL_RE.match(t) or _LABELED_RE.match(t) or _ROMAN_RE.match(t) or _CAPTION_RE.match(t))
+    return bool(_DECIMAL_RE.match(t) or _LABELED_RE.match(t) or _ROMAN_RE.match(t) or _CAPTION_RE.match(t) or _SECT_SIGN_RE.match(t))
 
 
 def _merge_horizontal_prefixes(raw_items: list[tuple[int, TextBlock]]) -> list[tuple[int, TextBlock]]:
@@ -330,10 +335,11 @@ def _classify_heading(
     has_std_start: bool,
     seen_main_section: bool,
     page_number: int,
+    uniform_font: bool = False,
 ) -> tuple[str, str, int] | None:
     """Return (node_id, title, level) if block/line is a structural heading, else None."""
     t = " ".join(text.split())
-    if not t or len(t) > 130 or t.endswith((",", ";")):
+    if not t or len(t) > 220 or (len(t) > 130 and not t.startswith("§")) or t.endswith((",", ";")):
         return None
     if _CAPTION_RE.match(t) or _NOISE_STAMP_RE.match(t) or _PAGE_NUM_RE.match(t) or _is_citation_line(t):
         return None
@@ -384,6 +390,13 @@ def _classify_heading(
             lvl = 1 if kw.lower() in _TOP_KEYWORDS else max(1, ident.count(".") + 1)
             return f"{kw.title()} {ident}", t, lvl
 
+    # 1b. Section-sign headings: § 1.12 Title, § 240.15c3-1 Title
+    ms = _SECT_SIGN_RE.match(t)
+    if ms:
+        ident_s, rest_s = ms.group(1), ms.group(2).strip()
+        if len(t.split()) <= 26 and not re.search(r"\b(?:shall|must)\b", rest_s, re.I):
+            return f"§ {ident_s}", t, 1
+
     # 2. Decimal outline numbers: 1 Introduction, 2.1 Methods, 2.1.3 Setup
     md = _DECIMAL_RE.match(t)
     if md:
@@ -421,8 +434,10 @@ def _classify_heading(
                         allow = True
                     elif "." not in num_str and gap_above >= 0.35 * body_fs and (_is_title_like(rest) or (len(words) <= 6 and not rest.endswith("."))):
                         allow = True
+                    elif uniform_font and len(words) <= 6 and _is_title_like(rest) and not _PROSE_VERB_RE.search(rest):
+                        allow = True
                 else:
-                    if _is_title_like(rest) or (len(words) <= 7 and not rest.endswith(".")):
+                    if _is_title_like(rest) or (len(words) <= 7 and (not rest.endswith(".") or (len(rest) <= 70 and not _PROSE_VERB_RE.search(rest)))):
                         allow = True
                 if allow:
                     return num_str, t, min(4, num_str.count(".") + 1)
@@ -463,12 +478,13 @@ def _classify_heading(
                 return lit, t, 1
 
     # 5. Unnumbered prominent headings
+    if not (2 <= len(t) <= 100) or "@" in t:
+        return None
     if not _WORD2_RE.search(t):
         return None
-    alpha_cnt = sum(1 for c in t if c.isalpha())
-    low_clean = _clean_unnumbered_title(t).lower()
     words = t.split()
-    if len(words) <= 12 and 2 <= len(t) <= 100 and "@" not in t:
+    if len(words) <= 12:
+        low_clean = _clean_unnumbered_title(t).lower()
         if blk is not None:
             is_std = low_clean in _TOP_STRUCTURAL
             # Guard page-1 metadata (authors/affiliations) above main sections
@@ -481,7 +497,10 @@ def _classify_heading(
             if not is_std:
                 if has_numbered and len(words) == 1:
                     return None
-                if not t[0].isupper() or alpha_cnt < 0.45 * len(t) or re.match(r"^[A-Z]\.\s*[A-Z]?\.", t):
+                if not t[0].isupper() or re.match(r"^[A-Z]\.\s*[A-Z]?\.", t):
+                    return None
+                alpha_cnt = sum(1 for c in t if c.isalpha())
+                if alpha_cnt < 0.45 * len(t):
                     return None
                 if _BIB_YEAR_RE.search(t) or re.search(r"\d{3,}\s*\(", t) or "=" in t:
                     return None
@@ -565,42 +584,8 @@ def _append_body(node: SectionNode, text: str) -> None:
 
 
 def _order_page_blocks(blks: list[TextBlock], ph: float) -> list[TextBlock]:
-    """Reconstruct two-column reading order at block level when two narrow columns dominate."""
-    if len(blks) < 12:
-        return blks
-    min_x = min(b.bbox[0] for b in blks)
-    max_x = max(b.bbox[2] for b in blks)
-    span_w = max(max_x - min_x, 1.0)
-    mid = (min_x + max_x) / 2.0
-    strict_l = [b for b in blks if b.bbox[2] <= mid + 10.0 and (b.bbox[2] - b.bbox[0]) < 0.50 * span_w]
-    strict_r = [b for b in blks if b.bbox[0] >= mid - 10.0 and (b.bbox[2] - b.bbox[0]) < 0.50 * span_w]
-    if len(strict_l) < 5 or len(strict_r) < 5:
-        return blks
-    rows: dict[int, tuple[bool, bool, float]] = {}
-    for b in blks:
-        if (b.bbox[2] - b.bbox[0]) >= 0.50 * span_w:
-            continue
-        band = int(round(b.bbox[1] / 6.0))
-        l_flag, r_flag, my = rows.get(band, (False, False, b.bbox[1]))
-        if b.bbox[2] <= mid + 10.0:
-            l_flag = True
-        elif b.bbox[0] >= mid - 10.0:
-            r_flag = True
-        rows[band] = (l_flag, r_flag, min(my, b.bbox[1]))
-    pair_ys = [my for l_f, r_f, my in rows.values() if l_f and r_f]
-    if len(pair_ys) < 4:
-        return blks
-    first_col_y = min(pair_ys)
-    top, left, right = [], [], []
-    for b in blks:
-        if b.bbox[1] < first_col_y - 3.0 and b.bbox[3] <= first_col_y + 2.0:
-            top.append(b)
-        elif (b.bbox[0] + b.bbox[2]) / 2.0 < mid:
-            left.append(b)
-        else:
-            right.append(b)
-    key_fn = lambda b: (round(b.bbox[1] / 2.0), b.bbox[0])
-    return sorted(top, key=key_fn) + sorted(left, key=key_fn) + sorted(right, key=key_fn)
+    """Reconstruct 2D reading order across spatial page blocks via XY-Cut."""
+    return order_blocks(blks, page_height=ph)
 
 
 def _in_table_boxes(pg: int, blk: TextBlock, table_boxes: dict[int, list[list[float]]]) -> bool:
@@ -627,6 +612,7 @@ def _build_from_blocks(doc: Document) -> SectionNode:
             ty1 = max(r[3] for r in rects)
             table_boxes.setdefault(t.page_number, []).append([tx0, ty0, tx1, ty1])
     raw_items: list[tuple[int, TextBlock]] = []
+    already_ordered = bool(doc.meta.get("ingest"))
     for p in doc.pages:
         if p.sparse:
             continue
@@ -642,7 +628,8 @@ def _build_from_blocks(doc: Document) -> SectionNode:
                 if blk.font_size < 9.5 or len(s) <= 45:
                     continue
             page_blks.append(blk)
-        for blk in _order_page_blocks(page_blks, ph):
+        ordered_blks = page_blks if already_ordered else _order_page_blocks(page_blks, ph)
+        for blk in ordered_blks:
             raw_items.append((p.number, blk))
 
     raw_items = _merge_horizontal_prefixes(raw_items)
@@ -674,6 +661,11 @@ def _build_from_blocks(doc: Document) -> SectionNode:
         for pg, b, _ in filtered
     )
 
+    uniform_font = not any(
+        b.bold or abs(b.font_size - body_fs) >= 0.6
+        for _, b, _ in filtered
+    )
+
     first_pg = doc.pages[0].number if doc.pages else 1
     root = SectionNode(id="root", title=doc_title, level=0, page_start=first_pg, page_end=first_pg, bbox=None)
     stack: list[SectionNode] = [root]
@@ -693,6 +685,7 @@ def _build_from_blocks(doc: Document) -> SectionNode:
             cls = _classify_heading(
                 blk.text, blk, body_fs, gap, seen_letter_root, seen_roman_root, in_bib,
                 style_levels, has_numbered, has_std_start, seen_main_section, pg,
+                uniform_font=uniform_font,
             )
         if cls is not None:
             sid, title, lvl = cls
@@ -824,18 +817,49 @@ def _norm_id(s: str) -> str:
 
 
 def find_node_by_id(root: SectionNode, section_id: str) -> SectionNode | None:
-    """Locate a SectionNode by normalized id (e.g. '7.2' or 'Section 7.2')."""
+    """Locate a SectionNode by normalized id (e.g. '7.2', '§ 1.12', or 'Section 7.2')."""
     want = _norm_id(section_id)
     if not want:
         return None
-    bare = re.sub(r"^(?:part|chapter|article|section|clause|item|appendix|schedule|exhibit)\s+", "", want)
+    bare = _ID_PREFIX_RE.sub("", want)
     for node in iter_nodes(root):
         if node.id == "root":
             continue
         nid = _norm_id(node.id)
         if nid == want or nid == bare:
             return node
-        nbare = re.sub(r"^(?:part|chapter|article|section|clause|item|appendix|schedule|exhibit)\s+", "", nid)
+        nbare = _ID_PREFIX_RE.sub("", nid)
         if nbare and (nbare == want or nbare == bare):
             return node
     return None
+
+
+def find_node_for_span(root: SectionNode, verbatim: str) -> list[SectionNode]:
+    """Return matching SectionNode path (deepest node first, excluding root) containing verbatim."""
+    needle = re.sub(r"\s+", " ", (verbatim or "").strip()).lower()
+    if not needle:
+        return []
+    by_id: dict[str, SectionNode] = {n.id: n for n in iter_nodes(root)}
+    matches: list[tuple[int, SectionNode]] = []
+    for node in iter_nodes(root):
+        if node.id == "root":
+            continue
+        own = re.sub(r"\s+", " ", f"{node.title}\n{node.body}".strip()).lower()
+        if needle in own:
+            matches.append((node.level, node))
+    if not matches:
+        for node in iter_nodes(root):
+            if node.id == "root":
+                continue
+            fb = re.sub(r"\s+", " ", f"{node.title}\n{node.full_body()}".strip()).lower()
+            if needle in fb:
+                matches.append((node.level, node))
+    if not matches:
+        return []
+    matches.sort(key=lambda it: it[0], reverse=True)
+    cur: SectionNode | None = matches[0][1]
+    path: list[SectionNode] = []
+    while cur is not None and cur.id != "root":
+        path.append(cur)
+        cur = by_id.get(cur.parent_id) if cur.parent_id else None
+    return path

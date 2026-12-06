@@ -88,30 +88,13 @@ def _rect_band(flat) -> tuple[float, float] | None:
     return (min(ys), max(ys)) if ys else None
 
 
-def _rows_from_rects(flat: list, n_data: int) -> list[list[list[float]]]:
-    """Group flat cell rects into per-row rects, header stripped.
-
-    Order-agnostic: fitz yields column-major here (row-major or grouped
-    elsewhere), so cluster by y-band instead of trusting incoming order.
-    n_data counts header + body rows from the extracted text grid.
-    Returns [] when the count doesn't reconcile: absent boxes beat wrong ones.
-    """
-    items: list = []
-    for c in flat or []:
-        if (isinstance(c, (list, tuple)) and (len(c) != 4 or not all(isinstance(v, (int, float)) for v in c))):
-            items.extend(c)  # grouped row: flatten one level
-        else:
-            items.append(c)
-    rs = []
-    for c in items:
-        try:
-            r = [c.x0, c.y0, c.x1, c.y1] if hasattr(c, "x0") else [float(v) for v in c]
-        except Exception:
-            continue
-        if len(r) == 4:
-            rs.append(r)
+def _rows_and_header_from_rects(
+    flat: list, n_data: int
+) -> tuple[list[list[float]], list[list[list[float]]]]:
+    """Cluster flat cell rects into ``(header_rects, body_row_rects)``."""
+    rs = _flatten_rects(flat)
     if not rs or n_data < 1:
-        return []
+        return [], []
     rs.sort(key=lambda r: (r[1], r[0]))
     rows, cur, cy = [], [], None
     for r in rs:
@@ -124,10 +107,22 @@ def _rows_from_rects(flat: list, n_data: int) -> list[list[list[float]]]:
     if cur:
         rows.append(sorted(cur, key=lambda q: q[0]))
     if len(rows) == n_data and n_data > 1:
-        return rows[1:]  # header row present: strip it
+        return rows[0], rows[1:]
     if len(rows) == n_data - 1:
-        return rows  # no header row present
-    return []
+        return [], rows
+    return [], []
+
+
+def _rows_from_rects(flat: list, n_data: int) -> list[list[list[float]]]:
+    """Group flat cell rects into per-row rects, header stripped.
+
+    Order-agnostic: fitz yields column-major here (row-major or grouped
+    elsewhere), so cluster by y-band instead of trusting incoming order.
+    n_data counts header + body rows from the extracted text grid.
+    Returns [] when the count doesn't reconcile: absent boxes beat wrong ones.
+    """
+    _, rows = _rows_and_header_from_rects(flat, n_data)
+    return rows
 
 
 def _cluster_coords(vals: list[float], tol: float = 2.5) -> list[float]:

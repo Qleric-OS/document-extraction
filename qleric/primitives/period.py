@@ -28,7 +28,11 @@ _GAP_VETO = (r"notic|non-renewal|(?<!earlier\s)(?<!sooner\s)(?<!previously\s)ter
 _SENT_VETO = (r"notic|non-renewal|paid|payable|payment|invoice|thereafter[^.?!]{0,30}(?:automatically\s+extend|renew|automat|successive)|"
               r"warranty|audit|grace|trial|bill|subscri|rental|revenue|royalt|"
               r"surviv|press\s+release|publicity|announc|effective\s+time|"
-              r"(?:after|following)\s+the\s+expir")
+              r"(?:after|following)\s+the\s+expir|"
+              r"calendar\s+quarter|fiscal\s+quarter|insurance|indemnif|confidential|"
+              r"non-?compet|non-?solicit|non-?disclos|"
+              r"upon\s+(?:the\s+)?(?:termination|expiration)\s+of\s+(?:the\s+)?term|"
+              r"at\s+the\s+end\s+of\s+(?:the\s+)?term")
 _TERMHEAD = (r"(?<!renewal\s)(?<!extended\s)(?<!successor\s)(?:initial\s+term\b|"
              r"term\s+of\s+(?:this|the)\s+agreement\b[^.?!]{0,60}?(?:shall\s+(?:be|have)|\bis\b|means)\b|"
              r"term\b[^.?!]{0,60}?\bshall\s+(?:be\b|have|begin|commence|continue|end|expire|remain|start)\b|"
@@ -40,6 +44,36 @@ _TERMHEAD = (r"(?<!renewal\s)(?<!extended\s)(?<!successor\s)(?:initial\s+term\b|
              r"term\s+shall\s+be\b|term\s+is\b|"
              r"remain\s+in\s+full\s+force\s+and\s+effect\b|continue\s+in\s+full\s+force\s+and\s+effect\b)")
 _RENEW_CTX_WORDS = r"renew|successive|evergreen"
+_GAP_VETO_RE = _re.compile(_GAP_VETO, _re.I)
+_SENT_VETO_RE = _re.compile(_SENT_VETO, _re.I)
+_RENEW_CTX_RE = _re.compile(_RENEW_CTX_WORDS, _re.I)
+_START_TAIL_RE = _re.compile(
+    r"effective\s+date|commencement\s+date|date\s+hereof|agreement\s+date|date\s+of\s+(?:this|the)\s+agreement|execution",
+    _re.I,
+)
+_AGREE_TAIL_RE = _re.compile(r"date\s+hereof|agreement\s+date|execution", _re.I)
+_ORDS_PAT = "|".join(sorted(_ORDS, key=len, reverse=True))
+_ANNIV_NUM_RE = _re.compile(_NUM + r"\s+anniversary\s+of\s+(.{0,60}?)(\.|;|$)", _re.I)
+_ANNIV_ORD_RE = _re.compile(
+    r"\b(" + _ORDS_PAT + r"|(?:\d{1,2})(?:st|nd|rd|th))(?:\s*\(\s*\d{1,2}(?:st|nd|rd|th)\s*\))?\s+anniversary\s+of\s+(.{0,60}?)(\.|;|$)",
+    _re.I,
+)
+_ANNIV_HY_RE = _re.compile(r"\b(" + _NUMS + r")-year\s+anniversary\s+of\s+(.{0,60}?)(\.|;|$)", _re.I)
+_TERMHEAD_NUM_RE = _re.compile(_TERMHEAD + r"[^.?!]{0,150}?" + _NUM, _re.I)
+_AFTER_EFF_RE = _re.compile(
+    _NUM + r"\s+(?:after|following|from)\s+(?:the\s+)?(effective|commencement|date\s+of\s+execution|date\s+hereof)\b",
+    _re.I,
+)
+_DEF_MEANS_RE = _re.compile(r'^\s*["“]?([A-Z][^"”\n]{1,40})["”]?\s+means\b')
+_DEF_KEEP_RE = _re.compile(r"(?i)\b(?:term|period|expir|duration)\b")
+_PERIOD_START_RE = _re.compile(r"(?i)^period\b")
+_WITHIN_END_RE = _re.compile(r"(?i)within\s*$")
+_AFTER_EFF_AGR_RE = _re.compile(r"(?i)\b(?:agreement|term)\b")
+
+
+def _is_def_skip(sent: str) -> bool:
+    m = _DEF_MEANS_RE.match(sent)
+    return bool(m and not _DEF_KEEP_RE.search(m.group(1)))
 
 def _tidy_period(v: str | None) -> str | None:
 
@@ -96,7 +130,8 @@ def clean_notice(raw: str | None) -> str | None:
     return _tidy_period(raw)
 
 def term_end(text: str, start_value: str | None, agree_value: str | None = None,
-             *, return_tier: bool = False) -> tuple[str, str] | tuple[str, str, str] | None:
+             *, return_tier: bool = False,
+             start_conf: str = "high", agree_conf: str = "high") -> tuple[str, str] | tuple[str, str, str] | None:
     """Compute an end date from a term duration + start value.
 
     Returns (value, term span) or None. Shapes: "initial term of N units"
@@ -110,103 +145,112 @@ def term_end(text: str, start_value: str | None, agree_value: str | None = None,
     Callers must flag output computed.
     """
     from qleric.primitives import date as _D
-    num, gap_veto, sent_veto, termhead = _NUM, _GAP_VETO, _SENT_VETO, _TERMHEAD
-    # (class, kind, start, span, n, unit): class 0 = term-specific heads
+    # (class, kind, start, start_conf, span, n, unit): class 0 = term-specific heads
     # (anniversary, initial/term/effect, N-after-effective); class 1 = bare
     # "period of" (generic: storage windows, allegation periods, records).
     # Class 0 tries first in text order, then class 1.
-    cands: list[tuple[int, str, str, str, str, str]] = []
-    _start_tail = r"effective\s+date|commencement\s+date|date\s+hereof|agreement\s+date|date\s+of\s+(?:this|the)\s+agreement|execution"
-    for m in _re.finditer(num + r"\s+anniversary\s+of\s+(.{0,60}?)(\.|;|$)", text, _re.IGNORECASE):
+    cands: list[tuple[int, str, str, str, str, str, str]] = []
+    for m in _ANNIV_NUM_RE.finditer(text):
         tail = m.group(3)
-        if _re.search(gap_veto, m.group(0), _re.I):
+        if _GAP_VETO_RE.search(m.group(0)):
             continue
         sent = _sent_span(text, m.start(), m.end())
-        if _re.search(sent_veto, sent, _re.I):
+        if _SENT_VETO_RE.search(sent) or _is_def_skip(sent):
             continue
-        if _re.search(_start_tail, tail, _re.I):
-            sv = (agree_value or start_value or "") if _re.search(r"date\s+hereof|agreement\s+date|execution", tail, _re.I) else (start_value or agree_value or "")
-            cands.append((0, "anniv-eff", sv, sent, m.group(1), m.group(2)))
-    _ords_pat = "|".join(sorted(_ORDS, key=len, reverse=True))
-    for m in _re.finditer(
-        r"\b(" + _ords_pat + r"|(?:\d{1,2})(?:st|nd|rd|th))(?:\s*\(\s*\d{1,2}(?:st|nd|rd|th)\s*\))?\s+anniversary\s+of\s+(.{0,60}?)(\.|;|$)",
-        text,
-        _re.IGNORECASE,
-    ):
+        if _START_TAIL_RE.search(tail):
+            if _AGREE_TAIL_RE.search(tail):
+                sv = agree_value or start_value or ""
+                sc = agree_conf if agree_value else start_conf
+            else:
+                sv = start_value or agree_value or ""
+                sc = start_conf if start_value else agree_conf
+            cands.append((0, "anniv-eff", sv, sc, sent, m.group(1), m.group(2)))
+    for m in _ANNIV_ORD_RE.finditer(text):
         tail = m.group(2)
-        if _re.search(gap_veto, m.group(0), _re.I):
+        if _GAP_VETO_RE.search(m.group(0)):
             continue
         sent = _sent_span(text, m.start(), m.end())
-        if _re.search(sent_veto, sent, _re.I):
+        if _SENT_VETO_RE.search(sent) or _is_def_skip(sent):
             continue
-        if _re.search(_start_tail, tail, _re.I):
+        if _START_TAIL_RE.search(tail):
             tok = m.group(1).lower()
             n_val = str(_ORDS[tok]) if tok in _ORDS else _re.sub(r"(?:st|nd|rd|th)$", "", tok)
-            sv = (agree_value or start_value or "") if _re.search(r"date\s+hereof|agreement\s+date|execution", tail, _re.I) else (start_value or agree_value or "")
-            cands.append((0, "anniv-ord", sv, sent, n_val, "years"))
-    for m in _re.finditer(
-        r"\b(" + _NUMS + r")-year\s+anniversary\s+of\s+(.{0,60}?)(\.|;|$)",
-        text,
-        _re.IGNORECASE,
-    ):
+            if _AGREE_TAIL_RE.search(tail):
+                sv = agree_value or start_value or ""
+                sc = agree_conf if agree_value else start_conf
+            else:
+                sv = start_value or agree_value or ""
+                sc = start_conf if start_value else agree_conf
+            cands.append((0, "anniv-ord", sv, sc, sent, n_val, "years"))
+    for m in _ANNIV_HY_RE.finditer(text):
         tail = m.group(2)
-        if _re.search(gap_veto, m.group(0), _re.I):
+        if _GAP_VETO_RE.search(m.group(0)):
             continue
         sent = _sent_span(text, m.start(), m.end())
-        if _re.search(sent_veto, sent, _re.I):
+        if _SENT_VETO_RE.search(sent) or _is_def_skip(sent):
             continue
-        if _re.search(_start_tail, tail, _re.I):
-            sv = (agree_value or start_value or "") if _re.search(r"date\s+hereof|agreement\s+date|execution", tail, _re.I) else (start_value or agree_value or "")
-            cands.append((0, "anniv-hy", sv, sent, m.group(1), "years"))
-    for m in _re.finditer(termhead + r"[^.?!]{0,150}?" + num, text, _re.IGNORECASE):
-        if _re.search(gap_veto, m.group(0), _re.I):
+        if _START_TAIL_RE.search(tail):
+            if _AGREE_TAIL_RE.search(tail):
+                sv = agree_value or start_value or ""
+                sc = agree_conf if agree_value else start_conf
+            else:
+                sv = start_value or agree_value or ""
+                sc = start_conf if start_value else agree_conf
+            cands.append((0, "anniv-hy", sv, sc, sent, m.group(1), "years"))
+    for m in _TERMHEAD_NUM_RE.finditer(text):
+        if _GAP_VETO_RE.search(m.group(0)):
             continue
         s = max(text.rfind(".", 0, m.start()), text.rfind(";", 0, m.start()),
                 text.rfind("\n", 0, m.start())) + 1
         nx = min([x for x in (text.find(".", m.end()), text.find(";", m.end()),
                               text.find("\n", m.end())) if x >= 0] or [len(text)])
         sent = text[s:nx]
-        if _re.search(sent_veto, sent, _re.I):
+        if _SENT_VETO_RE.search(sent) or _is_def_skip(sent):
             continue
-        if _re.search(_RENEW_CTX_WORDS, text[s:m.start()], _re.I):
+        if _RENEW_CTX_RE.search(text[s:m.start()]):
             continue  # renewal context before the head ("automatically renewed
         # for a period of ..."): a renewal length, not the initial term
-        cls = 1 if _re.match(r"(?i)period\b", m.group(0)) else 0
-        cands.append((cls, "initial-agr", agree_value or "", sent.strip(), m.group(1), m.group(2)))
-        cands.append((cls, "initial-eff", start_value or "", sent.strip(), m.group(1), m.group(2)))
-    for m in _re.finditer(
-        num + r"\s+(?:after|following|from)\s+(?:the\s+)?(effective|commencement|date\s+of\s+execution|date\s+hereof)\b",
-        text, _re.IGNORECASE,
-    ):
+        cls = 1 if _PERIOD_START_RE.match(m.group(0)) else 0
+        cands.append((cls, "initial-agr", agree_value or "", agree_conf, sent.strip(), m.group(1), m.group(2)))
+        cands.append((cls, "initial-eff", start_value or "", start_conf, sent.strip(), m.group(1), m.group(2)))
+    for m in _AFTER_EFF_RE.finditer(text):
         before = text[max(0, m.start() - 16):m.start()]
-        if _re.search(r"(?i)within\s*$", before):
+        if _WITHIN_END_RE.search(before):
             continue  # 'within N units from the Effective' is a deadline, not a term
-        if _re.search(gap_veto, m.group(0), _re.I):
+        if _GAP_VETO_RE.search(m.group(0)):
             continue
         sent = _sent_span(text, m.start(), m.end())
-        if _re.search(sent_veto, sent, _re.I):
+        if _SENT_VETO_RE.search(sent) or _is_def_skip(sent):
             continue
         anchor = m.group(3).lower()
-        sv = (agree_value or start_value or "") if ("execution" in anchor or "hereof" in anchor) else (start_value or agree_value or "")
-        cands.append((0, "after-eff", sv, sent.strip(), m.group(1), m.group(2)))
+        if "execution" in anchor or "hereof" in anchor:
+            sv = agree_value or start_value or ""
+            sc = agree_conf if agree_value else start_conf
+        else:
+            sv = start_value or agree_value or ""
+            sc = start_conf if start_value else agree_conf
+        cands.append((0, "after-eff", sv, sc, sent.strip(), m.group(1), m.group(2)))
     cands.sort(key=lambda c: c[0])  # stable: class 0 first, text order within class
-    for _cls, kind, start_value, span, n0, unit in cands:
-        start = _D.parse_date(start_value)
-        if not start:
+    for _cls, kind, sv, sv_conf, span, n0, unit in cands:
+        sent_start = _term_sentence_start(span)
+        start = _D.parse_date(sv)
+        calc_start = sent_start if sent_start is not None else start
+        if not calc_start:
             continue
         is_low = _cls == 1 or (
             kind == "after-eff"
-            and not (unit.lower().startswith("year") and _re.search(r"(?i)\b(?:agreement|term)\b", span))
+            and not (unit.lower().startswith("year") and _AFTER_EFF_AGR_RE.search(span))
         )
-        tier = "low" if is_low else "high"
         # A term sentence that also states its end date ("... for one year ...
         # ending on February 19, 2013") beats arithmetic: prefer the stated
         # end over start + N (fixes commencement-vs-effective off-by-days).
-        stated = _term_sentence_end(span, start)
+        stated = _term_sentence_end(span, calc_start)
         if stated is not None:
+            tier = "low" if is_low else "high"
             return (stated, span.strip(), tier) if return_tier else (stated, span.strip())
+        tier = "low" if (is_low or (sent_start is None and sv_conf == "low")) else "high"
         n = _NUM_WORDS.get(n0.lower(), n0)
-        y, mo, d = _D.add_period(start[0], start[1], start[2], int(n), unit)
+        y, mo, d = _D.add_period(calc_start[0], calc_start[1], calc_start[2], int(n), unit)
         val = f"{mo}/{d}/{y}"
         return (val, span.strip(), tier) if return_tier else (val, span.strip())
     return None
@@ -274,6 +318,23 @@ def stated_end(text: str, start_value: str | None = None,
             )
             return (val, sent.strip(), tier)
     return None
+
+
+_START_WORD = _re.compile(
+    r"(?i)(?:commenc(?:e[sd]?|ing)|begin(?:s|ning)?|start(?:s|ing)?|effective(?:\s+as\s+of)?)\s+(?:on\s+)?(" + _DATE_SHAPE.pattern + r")"
+)
+
+
+def _term_sentence_start(span: str) -> tuple[int, int, int] | None:
+    """Explicit commencement date inside a term sentence, or None."""
+    from qleric.primitives import date as _D
+    m = _START_WORD.search(span)
+    if not m:
+        return None
+    try:
+        return _D.parse_date(m.group(1))
+    except Exception:
+        return None
 
 
 def _term_sentence_end(span: str, start: tuple[int, int, int]) -> str | None:

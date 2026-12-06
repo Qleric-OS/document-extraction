@@ -12,3 +12,7 @@ class EncryptedPDF(IngestError):
 
 class NoTextLayer(IngestError):
     """No extractable text and OCR yielded nothing (or was unavailable)."""
+
+
+class LowQualityScan(IngestError):
+    """Scanned input fell below the OCR confidence floor (< 0.45)."""

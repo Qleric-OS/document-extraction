@@ -64,18 +64,32 @@ def _setfreq(figs: list[str], poolsets: dict[tuple[str, ...], int]) -> int:
     return poolsets.get(tuple(figs), 0)
 
 
-def _snap(text: str, lo: int, hi: int, max_extra: int = 120) -> tuple[int, int]:
-    """Snap a window to whole words, then extend to a sentence end (capped).
+def _snap(text: str, lo: int, hi: int, max_extra: int = 120, max_back: int = 500) -> tuple[int, int]:
+    """Snap a window backward to its clause/sentence start and forward to sentence end.
 
     Tiling/overlap radii cut mid-word and mid-sentence; models then copy the
-    fragment ("6555 Wes") and miss. Snapping costs a few chars per window and
-    guarantees quotable units. Only applied to multi-field LLM contexts;
-    single-field meters stay byte-identical.
+    fragment and miss opening conditions. Backward snapping recovers up to
+    `max_back` chars to the preceding paragraph or sentence boundary so opening
+    80+ chars of clauses remain intact without inflating budget.
     """
     lo = max(0, lo)
     hi = min(len(text), hi)
-    while lo > 0 and (text[lo - 1].isalnum() or text[lo - 1] in "-/"):
-        lo -= 1
+    # Snap lo backward to preceding sentence/paragraph boundary within max_back
+    search_lo = max(0, lo - max_back)
+    snap_lo = lo
+    if lo > 0:
+        para_idx = text.rfind("\n\n", search_lo, lo)
+        best_bound = para_idx + 2 if para_idx >= 0 else -1
+        for m in _re.finditer(r"(?:[.!?]|\n)\s+(?=[A-Z0-9(\"“])", text[search_lo:lo]):
+            pos = search_lo + m.end()
+            if pos > best_bound:
+                best_bound = pos
+        if best_bound >= search_lo:
+            snap_lo = best_bound
+        else:
+            while snap_lo > 0 and (text[snap_lo - 1].isalnum() or text[snap_lo - 1] in "-/"):
+                snap_lo -= 1
+    lo = snap_lo
     while hi < len(text) and (text[hi].isalnum() or text[hi] in "-/"):
         hi += 1
     end = hi
@@ -88,8 +102,8 @@ def _snap(text: str, lo: int, hi: int, max_extra: int = 120) -> tuple[int, int]:
 
 def _targeted_context(doc, llm_fields: list[dict], budget: int = 12000,
                       clean=None, scorer=None, radius: int = 600, snap: bool = False,
-                      fair: bool = False) -> tuple[str, dict]:
-    """Clause-targeted retrieval: keyword windows per field, not the full dump.
+                      fair: bool = False, structural: bool | None = None) -> tuple[str, dict]:
+    """Clause-targeted retrieval: structural/keyword windows per field, not the full dump.
 
     Returns (context, stats). Stats ride in meta.retrieval; no module globals,
     so threaded servers can't cross-talk. `scorer` defaults to the exact
@@ -101,11 +115,35 @@ def _targeted_context(doc, llm_fields: list[dict], budget: int = 12000,
         clean = _compose_cleaners(llm_fields)
     if scorer is None:
         scorer = _exact_score
+    use_structural = (structural is True) or (structural is None and (snap or fair))
     cleaned_pages = [(page.number, clean(page.text))
                      for page in doc.pages if not page.sparse]
     windows: list[tuple[float, str, str]] = []  # (score, field, text)
     by_field: dict[str, list[tuple[float, str, str]]] = {}
     per_field: dict[str, dict] = {}
+    node_id_of: dict[str, str] = {}
+
+    sec_tree = None
+    sec_units_by_page: dict[int, list[tuple[str, str, str, str]]] = {}
+    table_wins_by_field: dict[str, list[str]] = {}
+    if use_structural:
+        from .structural import build_section_units, format_stitched_tables
+
+        sec_chunk_limit = 750 if len(llm_fields) > 1 else 1200
+        sec_tree, sec_units = build_section_units(doc, clean, toc_re=_TOC_RE, max_chunk_chars=sec_chunk_limit)
+        for pno, nid, disp, plain, title_low in sec_units:
+            node_id_of[disp] = nid
+            sec_units_by_page.setdefault(pno, []).append((nid, disp, plain.lower(), title_low))
+        if getattr(doc, "tables", None):
+            keys_map = {
+                f["name"]: (f.get("retrieve") or [w for w in re_words(f.get("hint", "")) if len(w) > 3])
+                for f in llm_fields
+                if not f.get("nopick")
+            }
+            table_wins_by_field = format_stitched_tables(
+                doc, clean, keys_map, budget=min(1400, max(700, budget // 4))
+            )
+
     for f in llm_fields:
         fname = f["name"]
         keys = f.get("retrieve") or [w for w in re_words(f.get("hint", "")) if len(w) > 3]
@@ -116,6 +154,7 @@ def _targeted_context(doc, llm_fields: list[dict], budget: int = 12000,
             per_field[fname] = {"keys": len(keys), "windows": 0, "_keys": keys}
             continue
         r = f.get("radius", radius)
+        flat_cands: list[tuple[float, str, int, str]] = []  # (score, disp, pnum, raw_seg_low)
         if f.get("overlap"):
             # Figure-answer fields whose evidence spans sentences: center
             # a window on EVERY key match instead of tiling, so a midpoint
@@ -127,16 +166,14 @@ def _targeted_context(doc, llm_fields: list[dict], budget: int = 12000,
                 for kr in key_res:
                     for m in kr.finditer(text):
                         lo, hi = m.start() - r, m.end() + r
-                        if snap:
+                        if snap or use_structural:
                             lo, hi = _snap(text, lo, hi)
                         seg = " ".join(text[max(0, lo):min(n, hi)].split())
                         if _TOC_RE.search(seg):
                             continue  # contents page: titles, never operative evidence
                         s = scorer(seg, keys)
-                        item = (s, fname, f"[Page {pnum}] {seg}")
-                        windows.append(item)
-                        fwins.append(item)
-                        hits += 1
+                        disp = f"[Page {pnum}] {seg}"
+                        flat_cands.append((s, disp, pnum, seg.lower()))
         else:
             kw_re = _re.compile("|".join(map(_re.escape, keys)), _re.IGNORECASE)
             max_klen = max((len(k) for k in keys), default=0)
@@ -160,16 +197,45 @@ def _targeted_context(doc, llm_fields: list[dict], budget: int = 12000,
                         idx = m2.start() + 1
                     hi = min(n, best_m.end() + r)
                     pos = hi if hi > pos else pos + 1
-                    if snap:
+                    if snap or use_structural:
                         lo, hi = _snap(text, lo, hi)
                     seg = " ".join(text[lo:hi].split())
                     if _TOC_RE.search(seg):
                         continue  # contents page: titles, never operative evidence
                     s = scorer(seg, keys)  # same ranker family as span verdicts (raw counts overrank stuffing)
-                    item = (s, fname, f"[Page {pnum}] {seg}")
+                    disp = f"[Page {pnum}] {seg}"
+                    flat_cands.append((s, disp, pnum, seg.lower()))
+
+        added_sec_plains: list[str] = []
+        if use_structural:
+            k_lows = [k.lower() for k in keys]
+            # Score SectionNode chunks carrying any keyword hit
+            for pno, page_secs in sec_units_by_page.items():
+                for _, sdisp, splain_low, stitle_low in page_secs:
+                    if not any(kl in splain_low for kl in k_lows):
+                        continue
+                    s_sec = scorer(splain_low, keys)
+                    if stitle_low and any(kl in stitle_low for kl in k_lows):
+                        s_sec += 8.0
+                    item = (s_sec, fname, sdisp)
                     windows.append(item)
                     fwins.append(item)
+                    added_sec_plains.append(splain_low)
                     hits += 1
+            for tdisp in table_wins_by_field.get(fname, ()):
+                s_tbl = scorer(tdisp, keys)
+                item = (s_tbl, fname, tdisp)
+                windows.append(item)
+                fwins.append(item)
+                hits += 1
+
+        for s_f, fdisp, _, fplain_low in flat_cands:
+            if use_structural and added_sec_plains and fplain_low and any(fplain_low in sp for sp in added_sec_plains):
+                continue
+            item = (s_f, fname, fdisp)
+            windows.append(item)
+            fwins.append(item)
+            hits += 1
         per_field[fname] = {"keys": len(keys), "windows": hits, "_keys": keys}
     windows.sort(reverse=True)
     for fwins in by_field.values():
@@ -421,12 +487,39 @@ def _targeted_context(doc, llm_fields: list[dict], budget: int = 12000,
         head_only.update(needy)
         for name in needy:
             used[name] = used.get(name, 0) + 1
+    # Depth-1 cross-reference resolution strictly capped at <= 25% of budget
+    # Trace from each field's primary quota picks (never evicting quota/tail windows).
+    hop_ids: list[str] = []
+    if use_structural and sec_tree is not None and out and total < budget:
+        from .structural import resolve_cross_refs
+
+        emitted_ids = {node_id_of[w].strip().lower() for w in out if w in node_id_of}
+        hop_sources = [quota[f["name"]][0][2] for f in llm_fields if quota.get(f["name"])]
+        if not hop_sources:
+            hop_sources = out[: max(1, len(llm_fields))]
+        hop_cap = min(int(0.25 * budget), max(0, budget - total))
+        hops = resolve_cross_refs(
+            hop_sources,
+            sec_tree,
+            emitted_ids,
+            clean=clean,
+            max_hop_chars=hop_cap,
+            already_norm_ctx=emitted,
+        )
+        for h_id, h_txt in hops:
+            if total + len(h_txt) > budget:
+                continue
+            out.append(h_txt)
+            total += len(h_txt)
+            hop_ids.append(h_id)
+
     for name, st in per_field.items():
         st["sent"] = used.get(name, 0)
         st["covered"] = pre[name]
         st["head"] = name in head_only
     stats = {"budget": budget, "chars": total,
-             "fallback": not bool(out), "fields": per_field}
+             "fallback": not bool(out), "fields": per_field,
+             "structural": use_structural, "hops": hop_ids}
     if not out:  # nothing scored: full doc fallback (capped)
         out = [f"[Page {pnum}]\n{ctext}" for pnum, ctext in cleaned_pages]
         return "\n\n".join(out)[:100_000], stats

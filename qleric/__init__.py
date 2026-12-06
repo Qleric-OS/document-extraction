@@ -1,7 +1,16 @@
 """qleric: grounded document extraction. Keyless core, BYOK intelligence."""
 from __future__ import annotations
 
-__all__ = ["query", "parse", "annotate"]
+__all__ = [
+    "query",
+    "parse",
+    "annotate",
+    "to_ir",
+    "to_markdown",
+    "stitch_tables",
+    "table_to_json",
+    "tables_to_json",
+]
 
 
 def __getattr__(name: str):
@@ -19,4 +28,19 @@ def __getattr__(name: str):
     if name == "annotate":
         from .highlight import annotate
         return annotate
+    if name == "to_ir":
+        from .ir import to_ir
+        return to_ir
+    if name == "to_markdown":
+        from .ir import to_markdown
+        return to_markdown
+    if name == "stitch_tables":
+        from .tables.stitch import stitch_tables
+        return stitch_tables
+    if name == "table_to_json":
+        from .tables.hierarchy import table_to_json
+        return table_to_json
+    if name == "tables_to_json":
+        from .tables.hierarchy import tables_to_json
+        return tables_to_json
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

@@ -16,7 +16,7 @@ from .layout.kv import find_kv
 from .layout.sections import find_section
 from .normalize import normalize
 from .retrieval.context import _targeted_context
-from .span.scoring import score
+from .span.scoring import _label as _span_label, score
 from .span.selection import _score_span_compiled, compile_field, find_span
 from .tables import _table_items
 from .types import validate_fields
@@ -58,7 +58,13 @@ def _is_null_sentinel(value: str | None) -> bool:
     return low in _NULL_SENTINELS or any(low.startswith(p) for p in _NULL_PREFIXES)
 
 
-def _span_confidence(verbatim: str, field: dict, mechs, raw_score: float) -> Literal["high", "low"]:
+def _span_confidence(
+    verbatim: str,
+    field: dict,
+    mechs,
+    raw_score: float,
+    value: str | None = None,
+) -> Literal["high", "low"]:
     """Classify a local span hit as high vs low confidence without domain words."""
     mset = set(mechs or ())
     if "value_first" not in mset:
@@ -68,11 +74,19 @@ def _span_confidence(verbatim: str, field: dict, mechs, raw_score: float) -> Lit
     if raw_score >= 70.0:
         return "high"
     v_low = (verbatim or "").lower()
+    if len(v_low) > 320:
+        return "low"
+    win = v_low
+    val_low = (value or "").strip().lower()
+    if val_low:
+        idx = v_low.find(val_low)
+        if idx >= 0:
+            win = v_low[max(0, idx - 85):min(len(v_low), idx + len(val_low) + 85)]
     if raw_score >= TUNE["span_threshold"]:
         prefixes = _anchor_prefixes(field.get("anchors")) - _anchor_prefixes(field.get("anchor_exclude"))
-        if not prefixes or any(w[:5] in prefixes for w in _WORD5_RE.findall(v_low)):
+        if not prefixes or any(w[:5] in prefixes for w in _WORD5_RE.findall(win)):
             return "high"
-    if any(" " in a and a.lower() in v_low for a in (field.get("anchors") or ())):
+    if any(" " in a and a.lower() in win for a in (field.get("anchors") or ())):
         return "high"
     return "low"
 
@@ -111,7 +125,7 @@ def query(doc: Document, fields: list[dict], pdf_data: bytes | None = None,
     for f in fields:
         name = f["name"]
         if name not in results:
-            if deep or f.get("strategy", "llm") == "llm":
+            if (deep and f.get("escalate_miss", True)) or f.get("strategy", "llm") == "llm":
                 llm_fields.append(f)
         elif deep and escalate_low and results[name].get("confidence") == "low":
             low_backups[name] = results.pop(name)
@@ -143,12 +157,48 @@ def query(doc: Document, fields: list[dict], pdf_data: bytes | None = None,
     return finalize(doc, results, pdf_data)
 
 
-def _offline_pass(doc: Document, fields: list[dict], results: dict) -> None:
+def _materialize_lazy_pdf(doc: Document, page_numbers) -> None:
+    if doc.format == "PDF" and doc.__dict__.get("_lazy_pdf_bytes"):
+        from .ingest.pdf import materialize_pages
+        materialize_pages(doc, page_numbers)
+
+
+def _lazy_candidate_pages(doc: Document, fields: list[dict], limit: int = 12) -> set[int]:
+    """Select likely candidate page numbers on a lazy PDF before retrieval builds layout trees."""
+    keys = []
+    for f in fields:
+        for k in (*(f.get("retrieve") or ()), *(f.get("anchors") or ()), *(f.get("headings") or ())):
+            kl = k.strip().lower()
+            if len(kl) >= 3:
+                keys.append(kl)
+    scored: list[tuple[int, int]] = []
+    for p in doc.pages:
+        if p.sparse:
+            continue
+        low = p.text.lower()
+        hits = sum(1 for k in keys if k in low)
+        if hits:
+            scored.append((hits, p.number))
+    scored.sort(key=lambda it: (-it[0], it[1]))
+    picked = {pno for _, pno in scored[:limit]}
+    if doc.pages:
+        picked.add(doc.pages[0].number)
+    return picked
+
+
+def _offline_pass(doc: Document, fields: list[dict], results: dict, *, _allow_remat: bool = True) -> None:
     """Keyless strategies: PII sweeps, local sections, tables, 2D KV, span assignment."""
+    if any(f.get("strategy") in ("kv", "table") for f in fields):
+        _materialize_lazy_pdf(doc, None)
     pending: list[dict] = []
     kv_siblings = {a.lower() for x in fields if x.get("strategy") == "kv" for a in (x.get("anchors") or ())}
+    offline_names: list[str] = []
     for f in fields:
         strategy = f.get("strategy", "llm")
+        if strategy != "llm" or f.get("escalate_miss", True):
+            pass
+        if strategy in ("kv", "pii", "local", "table"):
+            offline_names.append(f["name"])
         if strategy == "kv":
             kv = find_kv(doc, f, sibling_anchors=kv_siblings)
             if kv:
@@ -238,6 +288,24 @@ def _offline_pass(doc: Document, fields: list[dict], results: dict) -> None:
             pending.append(f)
 
     _assign_spans(doc, pending, results)
+    if _allow_remat and doc.format == "PDF" and doc.__dict__.get("_lazy_pdf_bytes"):
+        hit_pages = {
+            r["page_number"]
+            for name in offline_names
+            for r in (results.get(name),)
+            if isinstance(r, dict) and isinstance(r.get("page_number"), int)
+        }
+        if hit_pages:
+            before = {
+                pno: doc.pages[pno - 1].text
+                for pno in hit_pages
+                if 1 <= pno <= len(doc.pages)
+            }
+            _materialize_lazy_pdf(doc, hit_pages)
+            if any(doc.pages[pno - 1].text != old for pno, old in before.items()):
+                for name in offline_names:
+                    results.pop(name, None)
+                _offline_pass(doc, fields, results, _allow_remat=False)
 
 
 def _anchor_prefixes(anchors: list[str] | None) -> set[str]:
@@ -279,6 +347,7 @@ def _assign_spans(doc: Document, pending: list[dict], results: dict) -> None:
         return
     body = doc.body_text
     cands: list[str] | None = None
+    cands_label_low: list[str] | None = None
     norm_cache: dict[tuple[str, int], bool] = {}
     compiled = {f["name"]: compile_field(f) for f in pending}
     field_by_name = {f["name"]: f for f in pending}
@@ -300,12 +369,18 @@ def _assign_spans(doc: Document, pending: list[dict], results: dict) -> None:
             continue
         if cands is None:
             cands = local.candidates(body)
+            cands_label_low = [_span_label(sp).lower() for sp in cands]
         rej_span_re = cf["reject_span_re"]
         thresh = TUNE["span_threshold"]
         for span_idx, span in enumerate(cands):
             if rej_span_re and rej_span_re.search(span):
                 continue  # known trap span: skip before scoring
-            s, mechs, raw = _score_span_compiled(span, cf, norm_cache, span_idx)
+            s, mechs, raw = _score_span_compiled(
+                span, cf, norm_cache, span_idx,
+                label_low=cands_label_low[span_idx],
+                min_threshold=thresh,
+                need_low_raw=ranked,
+            )
             if s > thresh:
                 # Tiebreak by anchor-stem hits, then raw affinity when tie_break="anchor".
                 hits = 0
@@ -356,13 +431,13 @@ def _assign_spans(doc: Document, pending: list[dict], results: dict) -> None:
                or {})
         results[name] = {"value": value, "verbatim": span.strip(),
                          **hit, "grounded": True, "source": "local",
-                         "confidence": _span_confidence(span, f, mechs, raw),
+                         "confidence": _span_confidence(span, f, mechs, raw, value=value),
                          "_mechanisms": sorted(mechs)}
         claimed_values.add(value)
     for f in pending:
         # Pack-supplied compute hook: derives values from document/sibling state.
         comp = f.get("compute")
-        if not comp:
+        if not comp or not hasattr(comp, "compute_single"):
             continue
         got = comp.compute_single(body, results, f, is_anchored=_is_anchored)
         if not got:
@@ -466,7 +541,7 @@ def _ground_claim(doc: Document, f: dict, item: dict) -> dict | None:
     grounded: list[str] = []
     first_hit = None
     for s in spans:
-        hit = grounding.locate(s, doc.pages, exact=True)
+        hit = grounding.locate(s, doc.pages, exact=True, ocr_tolerant=True)
         if hit:
             grounded.append(s)
             first_hit = first_hit or hit
@@ -475,7 +550,7 @@ def _ground_claim(doc: Document, f: dict, item: dict) -> dict | None:
         parts = [p for p in parts if len(p.split()) >= 4]
         if len(parts) >= 2:
             for p in parts:  # keep each verified segment, drop drifted ones
-                ph = grounding.locate(p, doc.pages, exact=True)
+                ph = grounding.locate(p, doc.pages, exact=True, ocr_tolerant=True)
                 if ph:
                     grounded.append(p)
                     first_hit = first_hit or ph
@@ -527,10 +602,17 @@ def _run_lm_pass(doc: Document, llm_fields: list[dict], results: dict,
     chunk = list(llm_fields)
     raw_all: dict = {}
     merged: dict = {}
+    budgets = [f.get("context_budget") for f in chunk]
+    ctx_budget = (
+        min(12000, sum(budgets))
+        if (budgets and all(isinstance(b, int) and not isinstance(b, bool) and b > 0 for b in budgets))
+        else 12000
+    )
     if chunk:
+        _materialize_lazy_pdf(doc, _lazy_candidate_pages(doc, chunk))
         context, stats = _targeted_context(doc, chunk, scorer=score, radius=300,
                                            clean=None, snap=len(chunk) > 1,
-                                           budget=12000, fair=True)
+                                           budget=ctx_budget, fair=True)
         merged.update(stats.get("fields", {}))
         user = "FIELDS:\n" + "\n".join(_field_line(f, False) for f in chunk)
         user += "\n\nDOCUMENT:\n" + context
@@ -569,7 +651,7 @@ def _run_lm_pass(doc: Document, llm_fields: list[dict], results: dict,
     stats = {"fields": merged}
     if tier == "small":
         _micro_retry(doc, llm_fields, results, raw_all, stats, None, model,
-                     budget=8000, cap=16)
+                     budget=min(8000, ctx_budget), cap=16)
     prev = results.get("_retrieval")
     if isinstance(prev, dict) and isinstance(prev.get("fields"), dict):
         prev["fields"].update(merged)
@@ -651,7 +733,7 @@ def finalize(doc: Document, results: dict, pdf_data: bytes | None) -> dict:
                 if r.get("source") == "pii" and r.get("matches"):
                     boxes = []
                     for m in r["matches"]:
-                        hit = grounding.locate(m, doc.pages)
+                        hit = grounding.locate(m, doc.pages, ocr_tolerant=True)
                         if hit:
                             boxes.extend(highlight.find_bboxes(
                                 pdf_data, hit["page_number"], m))
@@ -675,13 +757,19 @@ def finalize(doc: Document, results: dict, pdf_data: bytes | None) -> dict:
         if spans:
             # Multi-span proof: every atomic span must locate; the joined
             # verbatim is display only (never a contiguous source substring).
-            if not all(grounding.locate(s, doc.pages, exact=use_exact) for s in spans):
+            if not all(grounding.locate(s, doc.pages, exact=use_exact, ocr_tolerant=True) for s in spans):
                 r["grounded"] = False  # invariant: no location, no grounding claim
                 r["confidence"] = "none"
                 note = "finalize: verbatim span not found in pages"
                 r["note"] = f"{r.get('note', '')}; {note}" if r.get("note") else note
             continue
-        if not grounding.locate(r["verbatim"], doc.pages, exact=use_exact):
+        pno = r.get("page_number")
+        page_hit = (
+            isinstance(pno, int)
+            and 1 <= pno <= len(doc.pages)
+            and grounding.locate(r["verbatim"], [doc.pages[pno - 1]], exact=use_exact, ocr_tolerant=True)
+        )
+        if not (page_hit or grounding.locate(r["verbatim"], doc.pages, exact=use_exact, ocr_tolerant=True)):
             r["grounded"] = False  # invariant: no location, no grounding claim
             r["confidence"] = "none"
             note = "finalize: verbatim not found in pages"
