@@ -2,7 +2,8 @@ FROM python:3.13-slim
 RUN useradd -m app
 WORKDIR /app
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt && pip install --no-cache-dir gunicorn
+# requirements.txt is core-only; the API server needs flask (mirrors the [api] extra)
+RUN pip install --no-cache-dir -r requirements.txt flask gunicorn
 COPY qleric/ qleric/
 COPY api.py .
 RUN chown -R app:app /app
