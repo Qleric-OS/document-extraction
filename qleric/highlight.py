@@ -4,6 +4,21 @@ from __future__ import annotations
 import io
 
 
+def find_bboxes_on_doc(fitz_doc, page_number: int, text: str) -> list[list[float]]:
+    """Search one page of an already-opened PyMuPDF document for quote rects."""
+    if not text or not page_number or page_number < 1 or page_number > fitz_doc.page_count:
+        return []
+    page = fitz_doc[page_number - 1]
+    clean = " ".join(text.split())
+    rects = page.search_for(clean)
+    if not rects and len(clean) > 30:  # fall back to a 30-char window
+        rects = page.search_for(clean[:30])
+        if not rects:
+            mid = len(clean) // 2
+            rects = page.search_for(clean[mid:mid + 30])
+    return [[r.x0, r.y0, r.x1, r.y1] for r in rects]
+
+
 def find_bboxes(pdf_data: bytes, page_number: int, text: str) -> list[list[float]]:
     """Search the rendered PDF page for rects matching the quote. Lifted from the old engine."""
     import fitz
@@ -12,17 +27,7 @@ def find_bboxes(pdf_data: bytes, page_number: int, text: str) -> list[list[float
         return []
     doc = fitz.open(stream=io.BytesIO(pdf_data), filetype="pdf")
     try:
-        if page_number > doc.page_count:
-            return []
-        page = doc[page_number - 1]
-        clean = " ".join(text.split())
-        rects = page.search_for(clean)
-        if not rects and len(clean) > 30:  # fall back to a 30-char window
-            rects = page.search_for(clean[:30])
-            if not rects:
-                mid = len(clean) // 2
-                rects = page.search_for(clean[mid:mid + 30])
-        return [[r.x0, r.y0, r.x1, r.y1] for r in rects]
+        return find_bboxes_on_doc(doc, page_number, text)
     finally:
         doc.close()
 

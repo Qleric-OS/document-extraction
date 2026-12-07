@@ -117,7 +117,8 @@ class LlmSpec(_BaseSpec, total=False):
     normalize_alt: list[str]
     strip: list[str]
     clean: Callable[[str | None], str | None] | None
-    escalate: bool
+    escalate: bool | Literal["miss", "uncertain"]
+    escalate_min_score: float
     radius: int
     overlap: bool
     nopick: bool
@@ -171,7 +172,7 @@ SECTION_KEYS = COMMON_KEYS | RETRIEVE_BASE | NORM_KEYS | frozenset({
 TABLE_KEYS = COMMON_KEYS | frozenset({"columns", "label_columns", "series", "footer_re", "all_columns"})
 PII_KEYS = COMMON_KEYS | frozenset({"pattern", "exclude_fields"})
 LLM_KEYS = COMMON_KEYS | RETRIEVE_BASE | NORM_KEYS | frozenset({
-    "escalate", "radius", "overlap", "nopick", "prefer_figures",
+    "escalate", "escalate_min_score", "radius", "overlap", "nopick", "prefer_figures",
     "substance_key", "picks", "multi", "spans", "nullable",
     "context_budget",
 })
@@ -223,6 +224,14 @@ def validate_field(field: dict[str, Any]) -> None:
         dirs = field["directions"]
         if not isinstance(dirs, (list, tuple)) or any(d not in VALID_KV_DIRECTIONS for d in dirs):
             raise ValueError(f"field {name!r}: invalid directions {dirs!r}")
+    if "escalate" in field:
+        esc = field["escalate"]
+        if not (isinstance(esc, bool) or esc in ("miss", "uncertain")):
+            raise ValueError(f"field {name!r}: invalid escalate {esc!r}")
+    if "escalate_min_score" in field:
+        ems = field["escalate_min_score"]
+        if isinstance(ems, bool) or not isinstance(ems, (int, float)) or ems < 0:
+            raise ValueError(f"field {name!r}: invalid escalate_min_score {ems!r}")
     if "escalate_miss" in field and not isinstance(field["escalate_miss"], bool):
         raise ValueError(f"field {name!r}: invalid escalate_miss {field['escalate_miss']!r}")
     if "context_budget" in field:

@@ -8,9 +8,15 @@ disqualifier unless a strong marker protects it.
 """
 from __future__ import annotations
 
+import functools
 import re
 
 from qleric.layout.sentences import _sentences  # single source (layout owns text segmentation)
+
+
+@functools.lru_cache(maxsize=256)
+def _re_icase(pattern: str) -> re.Pattern:
+    return re.compile(pattern, re.IGNORECASE)
 
 
 # Closed modal map. Unlisted modals never qualify.
@@ -298,11 +304,12 @@ def _dehomoglyph_variants(sent: str) -> list[str]:
 
 
 def _match_sentence_obligation(sent: str, cfg: dict, *, needs_marker: bool) -> dict | None:
-    if not re.search(cfg["verbs"], sent, re.IGNORECASE):
+    verb_re = _re_icase(cfg["verbs"])
+    if not verb_re.search(sent):
         return None
-    if cfg.get("target") and not re.search(cfg["target"], sent, re.IGNORECASE):
+    if cfg.get("target") and not _re_icase(cfg["target"]).search(sent):
         return None
-    if cfg.get("exclude") and re.search(cfg["exclude"], sent, re.IGNORECASE):
+    if cfg.get("exclude") and _re_icase(cfg["exclude"]).search(sent):
         return None
     found = _find_modal(sent)
     if not found:
@@ -312,19 +319,19 @@ def _match_sentence_obligation(sent: str, cfg: dict, *, needs_marker: bool) -> d
     if not split:
         return None
     pre, post = split
-    marked_weak = bool(re.search(WEAK, sent, re.IGNORECASE))
-    marked_strong = bool(re.search(STRONG, sent, re.IGNORECASE))
-    negated = bool(re.search(NEGATION, sent, re.IGNORECASE))
+    marked_weak = bool(_WEAK_RE.search(sent))
+    marked_strong = bool(_STRONG_RE.search(sent))
+    negated = bool(_NEGATION_RE.search(sent))
     marked_cat = False
     if cfg.get("markers"):
-        vm = re.search(cfg["verbs"], sent, re.IGNORECASE)
+        vm = verb_re.search(sent)
         window = sent[max(0, vm.start() - 100):vm.end() + 100] if vm else sent
-        marked_cat = bool(re.search(cfg["markers"], window, re.IGNORECASE))
+        marked_cat = bool(_re_icase(cfg["markers"]).search(window))
     if needs_marker and not (marked_weak or marked_strong):
         return None
     if not needs_marker and not cfg.get("unmarked_ok") and not (marked_weak or marked_strong or negated or marked_cat):
         return None
-    if re.search(DISQUALIFY, sent, re.IGNORECASE) and not marked_strong:
+    if _DISQUALIFY_RE.search(sent) and not marked_strong:
         return None
     core, conds = _split_conditions(post)
     action, obj = _action_object(core)
@@ -355,7 +362,8 @@ def find_obligations(span: str, category: str) -> list[dict]:
     cfg = CATEGORIES[category]
     needs_marker = cfg.get("needs_marker", True)
     out = []
-    for sent in _sentences(span):
+    sents = _sentences(span) if any(p in span for p in (".", "!", "?")) else [span]
+    for sent in sents:
         hit = _match_sentence_obligation(sent, cfg, needs_marker=needs_marker)
         if hit is not None:
             out.append(hit)
@@ -372,6 +380,16 @@ def find_obligations(span: str, category: str) -> list[dict]:
 _NEGATED = (r"\bnot\b|\bnever\b|n't\b|\bneither\b|\bnor\b|\bno\b"
              r"|prohibit\w*\s+(?:from|against)|\brefrain\w*\s+from"
              r"|\bbarred\s+from")
+_WEAK_RE = re.compile(WEAK, re.IGNORECASE)
+_STRONG_RE = re.compile(STRONG, re.IGNORECASE)
+_NEGATION_RE = re.compile(NEGATION, re.IGNORECASE)
+_DISQUALIFY_RE = re.compile(DISQUALIFY, re.IGNORECASE)
+_NEGATED_RE = re.compile(_NEGATED, re.IGNORECASE)
+
+
+@functools.lru_cache(maxsize=4)
+def _cached_sentences(text: str) -> tuple[str, ...]:
+    return tuple(_sentences(text))
 
 
 def find_unheaded(text: str, category: str) -> str | None:
@@ -382,11 +400,16 @@ def find_unheaded(text: str, category: str) -> str | None:
     experiments). Verdict itself is full find_obligations (verb + modal + category
     + disqualify unless strong).
     """
-    for sent in _sentences(text):
-        if not re.search(STRONG, sent, re.IGNORECASE) and not re.search(_NEGATED, sent, re.IGNORECASE):
+    cfg = CATEGORIES[category]
+    needs_marker = cfg.get("needs_marker", True)
+    for sent in _cached_sentences(text):
+        if not _STRONG_RE.search(sent) and not _NEGATED_RE.search(sent):
             continue
-        if find_obligations(sent, category):
+        if _match_sentence_obligation(sent, cfg, needs_marker=needs_marker) is not None:
             return sent
+        for variant in _dehomoglyph_variants(sent):
+            if _match_sentence_obligation(variant, cfg, needs_marker=needs_marker) is not None:
+                return sent
     return None
 
 

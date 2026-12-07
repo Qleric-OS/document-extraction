@@ -26,6 +26,7 @@ MECH_FILES = [
     ROOT / "qleric" / "core.py",
     ROOT / "qleric" / "types.py",
     ROOT / "qleric" / "ir.py",
+    ROOT / "qleric" / "coverage.py",
     *[
         f
         for d in MECH_DIRS

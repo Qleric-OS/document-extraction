@@ -6,11 +6,61 @@ COSTS.jsonl appended per query when QLERIC_COST_LOG=1.
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
+from contextvars import ContextVar
 import json
 import os
+import threading
 import time
+from typing import Iterator
 
 LEDGER: list[dict] = []
+_LOCK = threading.Lock()
+
+
+class CostTracker:
+    """Thread-safe per-query cost accumulator isolated across worker pools."""
+
+    def __init__(self, parent: CostTracker | None = None) -> None:
+        self._lock = threading.Lock()
+        self._parent = parent
+        self.calls: int = 0
+        self.prompt_tokens: int = 0
+        self.completion_tokens: int = 0
+        self.cost_usd: float = 0.0
+
+    def add(self, prompt_tokens: int, completion_tokens: int, cost_usd: float) -> None:
+        with self._lock:
+            self.calls += 1
+            self.prompt_tokens += int(prompt_tokens)
+            self.completion_tokens += int(completion_tokens)
+            self.cost_usd += float(cost_usd)
+        if self._parent is not None:
+            self._parent.add(prompt_tokens, completion_tokens, cost_usd)
+
+    def snapshot(self) -> dict:
+        with self._lock:
+            return {
+                "calls": self.calls,
+                "prompt_tokens": self.prompt_tokens,
+                "completion_tokens": self.completion_tokens,
+                "cost_usd": round(self.cost_usd, 6),
+            }
+
+
+_ACTIVE_TRACKER: ContextVar[CostTracker | None] = ContextVar("_ACTIVE_TRACKER", default=None)
+
+
+@contextmanager
+def track_costs() -> Iterator[CostTracker]:
+    """Scope cost accumulation to one query and its descendant threads."""
+    parent = _ACTIVE_TRACKER.get()
+    tracker = CostTracker(parent=parent)
+    tok = _ACTIVE_TRACKER.set(tracker)
+    try:
+        yield tracker
+    finally:
+        _ACTIVE_TRACKER.reset(tok)
 
 
 def estimate_tokens(text: str) -> int:
@@ -20,27 +70,35 @@ def estimate_tokens(text: str) -> int:
 def record(model: str, prompt_chars: int, completion_chars: int,
            prompt_tokens: int = 0, completion_tokens: int = 0,
            cost_usd: float = 0.0) -> dict:
+    pt = prompt_tokens or estimate_tokens("x" * prompt_chars)
+    ct = completion_tokens or estimate_tokens("x" * completion_chars)
     entry = {
         "ts": time.strftime("%Y-%m-%dT%H:%M:%S"),
         "model": model,
-        "prompt_tokens": prompt_tokens or estimate_tokens("x" * prompt_chars),
-        "completion_tokens": completion_tokens or estimate_tokens("x" * completion_chars),
+        "prompt_tokens": pt,
+        "completion_tokens": ct,
         "cost_usd": cost_usd,
     }
-    LEDGER.append(entry)
-    del LEDGER[:-10000]  # bound in-process growth on long-lived servers
-    if os.getenv("QLERIC_COST_LOG") == "1":
-        with open("COSTS.jsonl", "a") as f:
-            f.write(json.dumps(entry) + "\n")
+    tracker = _ACTIVE_TRACKER.get()
+    if tracker is not None:
+        tracker.add(pt, ct, cost_usd)
+    with _LOCK:
+        LEDGER.append(entry)
+        del LEDGER[:-10000]  # bound in-process growth on long-lived servers
+        if os.getenv("QLERIC_COST_LOG") == "1":
+            with open("COSTS.jsonl", "a") as f:
+                f.write(json.dumps(entry) + "\n")
     return entry
 
 
 def total() -> dict:
+    with _LOCK:
+        snap = list(LEDGER)
     return {
-        "calls": len(LEDGER),
-        "prompt_tokens": sum(e["prompt_tokens"] for e in LEDGER),
-        "completion_tokens": sum(e["completion_tokens"] for e in LEDGER),
-        "cost_usd": round(sum(e["cost_usd"] for e in LEDGER), 6),
+        "calls": len(snap),
+        "prompt_tokens": sum(e["prompt_tokens"] for e in snap),
+        "completion_tokens": sum(e["completion_tokens"] for e in snap),
+        "cost_usd": round(sum(e["cost_usd"] for e in snap), 6),
     }
 
 

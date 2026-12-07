@@ -105,12 +105,24 @@ def _norm_page_words(page, norm_text: str) -> list[str]:
     return norm_text.split()
 
 
+def _norm_page_word_set(page, h_words: list[str] | None) -> frozenset[str] | None:
+    """Cache normalized page token set on Page objects for fast overlap pre-checks."""
+    if h_words is None or not (hasattr(page, "__dict__") and hasattr(page, "text")):
+        return None
+    cached = page.__dict__.get("_norm_word_set_cache")
+    if cached is None:
+        cached = frozenset(h_words)
+        page.__dict__["_norm_word_set_cache"] = cached
+    return cached
+
+
 def _fuzzy_norm_exists(
     norm_needle: str,
     norm_haystack: str,
     threshold: float = 0.85,
     *,
     h_words: list[str] | None = None,
+    h_word_set: frozenset[str] | None = None,
 ) -> bool:
     """Bounded-window word overlap on already-normalized strings."""
     if not norm_needle or not norm_haystack:
@@ -120,9 +132,13 @@ def _fuzzy_norm_exists(
     n_words = norm_needle.split()
     if len(n_words) < 3:
         return False
+    n_set = set(n_words)
+    n_len = len(n_set)
+    if h_word_set is not None:
+        if sum(1 for w in n_set if w in h_word_set) / n_len < threshold:
+            return False
     if h_words is None:
         h_words = norm_haystack.split()
-    n_set = set(n_words)
     hit_pos = [i for i, w in enumerate(h_words) if w in n_set]
     if not hit_pos:
         return False
@@ -131,7 +147,6 @@ def _fuzzy_norm_exists(
     max_span = math.ceil(len(n_words) * 1.35) + 2
     counts: dict[str, int] = {}
     right = 0
-    n_len = len(n_set)
     h_hits = len(hit_pos)
     for left in range(h_hits):
         start_idx = hit_pos[left]
@@ -350,7 +365,8 @@ def locate(needle: str, pages: list, threshold: float = 0.85, *, exact: bool = F
                 continue
         else:
             h_words = _norm_page_words(page, norm_text) if (hasattr(page, "__dict__") and hasattr(page, "text")) else None
-            if _fuzzy_norm_exists(normed, norm_text, threshold, h_words=h_words):
+            h_word_set = _norm_page_word_set(page, h_words)
+            if _fuzzy_norm_exists(normed, norm_text, threshold, h_words=h_words, h_word_set=h_word_set):
                 if not context:
                     return {"page_number": number, "snippet": snippet}
                 matches.append((number, norm_text))

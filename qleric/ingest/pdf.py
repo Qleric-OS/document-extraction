@@ -379,6 +379,7 @@ def materialize_pages(document: Document, page_numbers: Iterable[int] | None = N
     import fitz
 
     ocr_lang = document.__dict__.get("_lazy_ocr_lang", "eng")
+    ocr_engine = document.__dict__.get("_lazy_ocr_engine")
     page_tables_map: dict[int, list[Table]] = document.__dict__.setdefault("_lazy_page_tables", {})
     fitz_doc = fitz.open(stream=io.BytesIO(data), filetype="pdf")
     try:
@@ -388,7 +389,7 @@ def materialize_pages(document: Document, page_numbers: Iterable[int] | None = N
                 continue
             existing = document.pages[pno - 1]
             text, _order, is_ocr_p, blocks, pg_tables, _img, _att, _pg, _rot, _ms, _conf = _extract_pdf_page_full(
-                fitz_doc[pno - 1], pno, ocr_lang, legacy_text=existing.text,
+                fitz_doc[pno - 1], pno, ocr_lang, legacy_text=existing.text, ocr_engine=ocr_engine,
             )
             document.pages[pno - 1] = Page(
                 number=pno,
@@ -410,9 +411,79 @@ def materialize_pages(document: Document, page_numbers: Iterable[int] | None = N
     for cache_key in ("_boilerplate_cache", "_body_text_cache", "_sec_tree_cache", "_stitched_tables_cache"):
         document.__dict__.pop(cache_key, None)
     if len(materialized) >= len(document.pages):
-        for lazy_key in ("_lazy_pdf_bytes", "_lazy_ocr_lang", "_lazy_page_tables", "_lazy_materialized"):
+        for lazy_key in ("_lazy_pdf_bytes", "_lazy_ocr_lang", "_lazy_ocr_engine", "_lazy_page_tables", "_lazy_materialized", "_lazy_reordered"):
             document.__dict__.pop(lazy_key, None)
     return document
+
+
+def check_reorder_lazy_pages(document: Document, page_numbers: Iterable[int]) -> bool:
+    """Lightweight column-order check on hit pages of a lazy PDF without extracting blocks/tables.
+
+    Returns True iff at least one page's text changed after 2D column reordering.
+    """
+    if document.format != "PDF":
+        return False
+    data = document.__dict__.get("_lazy_pdf_bytes")
+    if not data:
+        return False
+    materialized: set[int] = document.__dict__.setdefault("_lazy_materialized", set())
+    reordered: set[int] = document.__dict__.setdefault("_lazy_reordered", set())
+    todo = [
+        pno for pno in sorted(set(page_numbers))
+        if 1 <= pno <= len(document.pages)
+        and pno not in materialized
+        and pno not in reordered
+    ]
+    if not todo:
+        return False
+
+    import fitz
+
+    changed = False
+    fitz_doc = fitz.open(stream=io.BytesIO(data), filetype="pdf")
+    try:
+        for pno in todo:
+            existing = document.pages[pno - 1]
+            page = fitz_doc[pno - 1]
+            if not existing.text.split():
+                reordered.add(pno)
+                continue
+            words = None
+            if not (getattr(page, "rotation", 0) % 360):
+                try:
+                    words = page.get_text("words")
+                except Exception:
+                    words = None
+            text, _order = _reorder_page(page, existing.text, words=words)
+            reordered.add(pno)
+            if text != existing.text:
+                changed = True
+                document.pages[pno - 1] = Page(
+                    number=pno,
+                    text=text,
+                    sparse=existing.sparse,
+                    ocr=existing.ocr,
+                    blocks=existing.blocks,
+                )
+    finally:
+        fitz_doc.close()
+    if changed:
+        for cache_key in ("_boilerplate_cache", "_body_text_cache", "_sec_tree_cache"):
+            document.__dict__.pop(cache_key, None)
+    return changed
+
+
+def _select_ocr_pages(total_pages: int, max_pages: int | None) -> set[int] | None:
+    """When capping OCR pages on very long scans, cover front summaries plus tail financial schedules."""
+    if max_pages is None or max_pages <= 0 or total_pages <= max_pages:
+        return None
+    front = max(1, (max_pages * 2 + 2) // 3)
+    tail = max_pages - front
+    picked = set(range(1, min(total_pages, front) + 1))
+    if tail > 0:
+        for pno in range(max(1, total_pages - tail + 1), total_pages + 1):
+            picked.add(pno)
+    return picked
 
 
 def parse_pdf(
@@ -421,6 +492,7 @@ def parse_pdf(
     *,
     lazy: bool = False,
     ocr_engine: OcrEngine | None = None,
+    ocr_max_pages: int | None = None,
 ) -> Document:
     import fitz  # PyMuPDF
 
@@ -435,6 +507,7 @@ def parse_pdf(
         low_quality_pages: list[int] = []
         materialized: set[int] = set()
         page_tables_map: dict[int, list[Table]] = {}
+        ocr_allow = _select_ocr_pages(len(doc), ocr_max_pages)
         for i, page in enumerate(doc, start=1):
             if lazy:
                 try:
@@ -447,6 +520,20 @@ def parse_pdf(
                     is_ocr.append(False)
                     page_blocks.append(())
                     imagelist.append(PageImages(total=0, placements=()))
+                    continue
+            if ocr_allow is not None and i not in ocr_allow:
+                try:
+                    legacy_chk = page.get_text("text") or ""
+                except Exception:
+                    legacy_chk = ""
+                if not legacy_chk.split():
+                    img_cnt = _page_images(page)
+                    page_tables_map[i] = []
+                    imagelist.append(img_cnt)
+                    raw.append("")
+                    orders.append("ocr-skipped")
+                    is_ocr.append(False)
+                    page_blocks.append(())
                     continue
             text, order, is_ocr_p, blocks, pg_tables, img_cnt, o_att, o_pg, o_rot, o_ms, o_conf = _extract_pdf_page_full(
                 page, i, ocr_lang, ocr_engine=ocr_engine,
@@ -514,11 +601,14 @@ def parse_pdf(
         meta: dict = {"ingest": prov.as_dict()}
         if ocr_conf_map:
             meta["ocr_confidence"] = ocr_conf_map
+        if low_quality_pages:
+            meta["low_quality_pages"] = list(low_quality_pages)
         result_doc = Document(format="PDF", pages=pages, tables=tables, meta=meta)
         result_doc.__dict__["_boilerplate_cache"] = skip
         if lazy and len(materialized) < len(pages):
             result_doc.__dict__["_lazy_pdf_bytes"] = data
             result_doc.__dict__["_lazy_ocr_lang"] = ocr_lang
+            result_doc.__dict__["_lazy_ocr_engine"] = ocr_engine
             result_doc.__dict__["_lazy_materialized"] = materialized
             result_doc.__dict__["_lazy_page_tables"] = page_tables_map
         return result_doc

@@ -100,9 +100,40 @@ def _snap(text: str, lo: int, hi: int, max_extra: int = 120, max_back: int = 500
     return lo, hi
 
 
+def _window_page(disp: str) -> int | None:
+    if disp.startswith("[Page "):
+        rest = disp[6:]
+        num = rest.split(" ", 1)[0].rstrip("]")
+        if num.isdigit():
+            return int(num)
+    return None
+
+
+def _body_words(disp: str) -> frozenset[str]:
+    body = disp.split("]", 1)[1] if disp.startswith("[") and "]" in disp else disp
+    return frozenset(_re.findall(r"[a-z0-9]{3,}", body.lower()))
+
+
+def _is_near_dup(wset: frozenset[str], body_low: str, existing: list[tuple[frozenset[str], str]], thresh: float = 0.72) -> bool:
+    if not wset or not existing:
+        return False
+    for ewset, ebody_low in existing:
+        if body_low and ebody_low:
+            if body_low in ebody_low or (len(ebody_low) >= 80 and ebody_low in body_low):
+                return True
+        if not ewset:
+            continue
+        inter = len(wset & ewset)
+        union = len(wset) + len(ewset) - inter
+        if union > 0 and (inter / union) >= thresh:
+            return True
+    return False
+
+
 def _targeted_context(doc, llm_fields: list[dict], budget: int = 12000,
                       clean=None, scorer=None, radius: int = 600, snap: bool = False,
-                      fair: bool = False, structural: bool | None = None) -> tuple[str, dict]:
+                      fair: bool = False, structural: bool | None = None,
+                      reranker=None) -> tuple[str, dict]:
     """Clause-targeted retrieval: structural/keyword windows per field, not the full dump.
 
     Returns (context, stats). Stats ride in meta.retrieval; no module globals,
@@ -124,16 +155,41 @@ def _targeted_context(doc, llm_fields: list[dict], budget: int = 12000,
     node_id_of: dict[str, str] = {}
 
     sec_tree = None
-    sec_units_by_page: dict[int, list[tuple[str, str, str, str]]] = {}
+    bm25_idx = None
+    struct_units: list[tuple[int, str, str, str, bool]] = []  # (pno, disp, plain_low, title_low, is_sec)
     table_wins_by_field: dict[str, list[str]] = {}
     if use_structural:
-        from .structural import build_section_units, format_stitched_tables
+        from .hybrid import BM25PlusIndex, rerank_candidates
+        from .structural import _chunk_text_clean, build_section_units, format_stitched_tables
 
-        sec_chunk_limit = 750 if len(llm_fields) > 1 else 1200
-        sec_tree, sec_units = build_section_units(doc, clean, toc_re=_TOC_RE, max_chunk_chars=sec_chunk_limit)
-        for pno, nid, disp, plain, title_low in sec_units:
+        sec_chunk_limit = 650 if (len(llm_fields) >= 6 or (len(llm_fields) == 1 and len(cleaned_pages) > 6)) else (850 if len(llm_fields) > 1 else 1000)
+        sec_tree, raw_sec_units = build_section_units(doc, clean, toc_re=_TOC_RE, max_chunk_chars=sec_chunk_limit)
+        covered_chars_by_page: dict[int, int] = {}
+        raw_plains: list[str] = []
+        raw_titles: list[str] = []
+        for pno, nid, disp, plain, title_low in raw_sec_units:
             node_id_of[disp] = nid
-            sec_units_by_page.setdefault(pno, []).append((nid, disp, plain.lower(), title_low))
+            covered_chars_by_page[pno] = covered_chars_by_page.get(pno, 0) + len(plain)
+            struct_units.append((pno, disp, plain.lower(), title_low, True))
+            raw_plains.append(plain)
+            raw_titles.append(title_low)
+
+        # Page-paragraph fallback for pages lacking SectionNode coverage (slide decks, prose reports)
+        for pno, ctext in cleaned_pages:
+            norm_len = len(" ".join(ctext.split()))
+            if norm_len == 0 or covered_chars_by_page.get(pno, 0) >= 0.5 * norm_len:
+                continue
+            for ch in _chunk_text_clean(ctext, max_len=sec_chunk_limit):
+                ch_norm = " ".join(ch.split())
+                if not ch_norm or (_TOC_RE.search(ch_norm) and len(ch_norm) < 400):
+                    continue
+                disp = f"[Page {pno}] {ch_norm}"
+                struct_units.append((pno, disp, ch_norm.lower(), "", False))
+                raw_plains.append(ch_norm)
+                raw_titles.append("")
+
+        bm25_idx = BM25PlusIndex(raw_plains, titles=raw_titles) if raw_plains else BM25PlusIndex([t for _, t in cleaned_pages])
+
         if getattr(doc, "tables", None):
             keys_map = {
                 f["name"]: (f.get("retrieve") or [w for w in re_words(f.get("hint", "")) if len(w) > 3])
@@ -206,36 +262,59 @@ def _targeted_context(doc, llm_fields: list[dict], budget: int = 12000,
                     disp = f"[Page {pnum}] {seg}"
                     flat_cands.append((s, disp, pnum, seg.lower()))
 
-        added_sec_plains: list[str] = []
         if use_structural:
-            k_lows = [k.lower() for k in keys]
-            # Score SectionNode chunks carrying any keyword hit
-            for pno, page_secs in sec_units_by_page.items():
-                for _, sdisp, splain_low, stitle_low in page_secs:
-                    if not any(kl in splain_low for kl in k_lows):
+            field_pool: list[tuple[float, str, bool, int, str]] = []  # (score, disp, exact, pno, body_low)
+            if struct_units and bm25_idx is not None:
+                bm_scores = bm25_idx.score_query(keys)
+                for idx_u, (s_bm, exact_flag) in enumerate(bm_scores):
+                    if s_bm <= 0.0:
                         continue
-                    s_sec = scorer(splain_low, keys)
-                    if stitle_low and any(kl in stitle_low for kl in k_lows):
-                        s_sec += 8.0
-                    item = (s_sec, fname, sdisp)
-                    windows.append(item)
-                    fwins.append(item)
-                    added_sec_plains.append(splain_low)
-                    hits += 1
+                    pno, sdisp, splain_low, _, is_sec = struct_units[idx_u]
+                    if is_sec:
+                        s_bm *= 1.06
+                    field_pool.append((s_bm, sdisp, exact_flag, pno, splain_low))
             for tdisp in table_wins_by_field.get(fname, ()):
-                s_tbl = scorer(tdisp, keys)
-                item = (s_tbl, fname, tdisp)
+                s_tbl, tbl_exact = bm25_idx.score_external(tdisp, keys) if bm25_idx is not None else (scorer(tdisp, keys), False)
+                if s_tbl > 0.0:
+                    tpno = _window_page(tdisp) or 0
+                    field_pool.append((s_tbl * 1.05, tdisp, tbl_exact, tpno, tdisp.lower()))
+            for _, fdisp, fpno, fplain_low in flat_cands:
+                s_bm, f_exact = bm25_idx.score_external(fplain_low, keys) if bm25_idx is not None else (scorer(fplain_low, keys), False)
+                if s_bm > 0.0:
+                    field_pool.append((s_bm, fdisp, f_exact, fpno, fplain_low))
+
+            # Deduplicate near-identical windows on the same page before reranking
+            field_pool.sort(key=lambda it: -it[0])
+            deduped_items: list[tuple[float, str, str, bool]] = []
+            seen_on_page: dict[int, list[tuple[frozenset[str], str]]] = {}
+            max_per_page = 2 if (len(cleaned_pages) > 5 and len(llm_fields) == 1) else 100
+            for s_item, disp_item, ex_flag, pno_item, body_low in field_pool:
+                page_seen = seen_on_page.setdefault(pno_item, [])
+                if len(page_seen) >= max_per_page:
+                    continue
+                wset = _body_words(disp_item)
+                if _is_near_dup(wset, body_low, page_seen, thresh=0.72):
+                    continue
+                page_seen.append((wset, body_low))
+                deduped_items.append((s_item, fname, disp_item, ex_flag))
+                if len(deduped_items) >= 80:
+                    break
+
+            if reranker is not None and deduped_items:
+                final_items = rerank_candidates(" ".join(keys), deduped_items, reranker, max_rerank=30, timeout_ms=150.0)
+            else:
+                final_items = [(s_it, fn_it, disp_it) for s_it, fn_it, disp_it, _ in deduped_items]
+
+            for item in final_items:
                 windows.append(item)
                 fwins.append(item)
                 hits += 1
-
-        for s_f, fdisp, _, fplain_low in flat_cands:
-            if use_structural and added_sec_plains and fplain_low and any(fplain_low in sp for sp in added_sec_plains):
-                continue
-            item = (s_f, fname, fdisp)
-            windows.append(item)
-            fwins.append(item)
-            hits += 1
+        else:
+            for s_f, fdisp, _, _ in flat_cands:
+                item = (s_f, fname, fdisp)
+                windows.append(item)
+                fwins.append(item)
+                hits += 1
         per_field[fname] = {"keys": len(keys), "windows": hits, "_keys": keys}
     windows.sort(reverse=True)
     for fwins in by_field.values():
@@ -276,14 +355,19 @@ def _targeted_context(doc, llm_fields: list[dict], budget: int = 12000,
                     return True
         return False
 
+    margin_of: dict[str, float] = {}
+    for name, fw in by_field.items():
+        if len(fw) <= 1:
+            margin_of[name] = 1.0
+        else:
+            margin_of[name] = (fw[0][0] - fw[1][0]) / max(fw[0][0], 1e-6)
+
     quota: dict[str, list[tuple[float, str, str]]] = {}
     for f in llm_fields:
         fname = f["name"]
         picks = []
         if f.get("nopick"):
-            # Cover-readable fields (dates on the cover, N/A-expectations,
-            # shared-zone answers) race no dedicated window; they read the
-            # shared head and family windows. Saves budget for zoned fields.
+            # Cover-readable fields: share context windows without consuming dedicated picks.
             quota[fname] = picks
             continue
         fwins = by_field[fname]
@@ -330,17 +414,53 @@ def _targeted_context(doc, llm_fields: list[dict], budget: int = 12000,
                 else:
                     picks.append(max(pool.values(), key=lambda w: w[0]))
                     if want > 1:
-                        # Second zone (Outside Date vs mutual-consent sentence):
-                        # best specific windows outside the substance pool.
                         taken = {p[2] for p in picks}
                         extra = [w for w in fwins
                                  if w[2] not in taken and _specific(fname, _low(w[2]))]
                         picks.extend(extra[:want - len(picks)])
+            if use_structural and len(llm_fields) > 1 and picks and len(picks) < 2:
+                # Pair figure/substance pick with top distinct BM25+ operative window.
+                taken = {p[2] for p in picks}
+                p_meta = [(_window_page(p[2]), _body_words(p[2])) for p in picks]
+                for w in fwins:
+                    if w[2] in taken:
+                        continue
+                    wp = _window_page(w[2])
+                    ww = _body_words(w[2])
+                    if any(wp is not None and pp == wp and ww and pw and (len(ww & pw) / max(len(ww | pw), 1)) >= 0.55 for pp, pw in p_meta):
+                        continue
+                    picks.append(w)
+                    break
         if not picks:
-            for kl, _ in fkeys_low:
-                best_k = next((w for w in fwins if kl in _low(w[2])), None)
-                if best_k is not None:
-                    picks.append(best_k)
+            if use_structural and len(llm_fields) > 1 and fwins:
+                # Adaptive score-margin budgeting: very sharp hits donate surplus without starving secondary clauses.
+                m_val = margin_of.get(fname, 0.0)
+                max_q = 1 if m_val >= 0.55 else (3 if m_val < 0.25 else 2)
+                picked_meta: list[tuple[int | None, frozenset[str]]] = []
+                for w in fwins:
+                    wp = _window_page(w[2])
+                    ww = _body_words(w[2])
+                    distinct = True
+                    for pp, pw in picked_meta:
+                        if wp is not None and pp == wp and ww and pw:
+                            inter = len(ww & pw)
+                            union = len(ww) + len(pw) - inter
+                            if union > 0 and (inter / union) >= 0.55:
+                                distinct = False
+                                break
+                    if not distinct and picks:
+                        continue
+                    picks.append(w)
+                    picked_meta.append((wp, ww))
+                    if len(picks) >= max_q:
+                        break
+            elif use_structural and len(llm_fields) == 1:
+                picks = []
+            else:
+                for kl, _ in fkeys_low:
+                    best_k = next((w for w in fwins if kl in _low(w[2])), None)
+                    if best_k is not None:
+                        picks.append(best_k)
         quota[fname] = picks
 
 
@@ -385,12 +505,31 @@ def _targeted_context(doc, llm_fields: list[dict], budget: int = 12000,
             if pick[2] not in _seen:
                 _seen.add(pick[2])
                 ordered.append(pick)
+        if use_structural:
+            # Page-diverse round-robin over ranked BM25+ candidates so high-TF pages can't monopolize budget.
+            single_wins = by_field[llm_fields[0]["name"]]
+            buckets_by_page: dict[int | None, list[tuple[float, str, str]]] = {}
+            for w in single_wins:
+                if w[2] in _seen:
+                    continue
+                buckets_by_page.setdefault(_window_page(w[2]), []).append(w)
+            idx_r = 0
+            while True:
+                added_any = False
+                for p_bucket in buckets_by_page.values():
+                    if idx_r < len(p_bucket):
+                        w = p_bucket[idx_r]
+                        if w[2] not in _seen:
+                            _seen.add(w[2])
+                            ordered.append(w)
+                        added_any = True
+                if not added_any:
+                    break
+                idx_r += 1
     else:
         covered: set[str] = {name for name, ws in coverable.items() if not ws}
         if fair:
-            # Fair round: every field's top pick ships first (field order),
-            # so a common-zone field's best window isn't crowded out by rare
-            # zones. The greedy below packs the remainder as before.
+            # Round 0: every field's top pick ships first -> 0 starved fields.
             for i, f in enumerate(llm_fields):
                 for pick in quota[f["name"]][:1]:
                     if pick[2] in _seen:
@@ -400,6 +539,22 @@ def _targeted_context(doc, llm_fields: list[dict], budget: int = 12000,
                     covered |= cover_of[pick[2]]
                     if f["name"] in flagged:
                         covered.add(f["name"])
+            if use_structural:
+                # Round 1 (adaptive): ambiguous/low-margin fields get their 2nd distinct pick before extra surplus.
+                round1 = [
+                    (i, quota[f["name"]][1])
+                    for i, f in enumerate(llm_fields)
+                    if len(quota[f["name"]]) > 1 and quota[f["name"]][1][2] not in _seen
+                ]
+                round1.sort(key=lambda ip: (0 if margin_of.get(llm_fields[ip[0]]["name"], 1.0) < 0.35 else 1, -ip[1][0], ip[0]))
+                for i, pick in round1:
+                    if pick[2] in _seen:
+                        continue
+                    _seen.add(pick[2])
+                    ordered.append(pick)
+                    covered |= cover_of[pick[2]]
+                    if llm_fields[i]["name"] in flagged:
+                        covered.add(llm_fields[i]["name"])
         pending = [(i, pick) for i, f in enumerate(llm_fields)
                    for pick in quota[f["name"]] if pick[2] not in _seen]
         # Rarest evidence first: a zone only one field can use (transfer-tax
@@ -426,23 +581,41 @@ def _targeted_context(doc, llm_fields: list[dict], budget: int = 12000,
     # already-tagged field), then score. Zones for shared-covered fields beat
     # high-score filler this way. Single-field order unchanged (need is moot
     # with one family, and the stable sort preserves score-desc order).
-    tail = sorted((w for w in windows if w[2] not in _seen),
-                  key=lambda w: (-need[w[1]], -w[0]))
+    if use_structural and len(llm_fields) > 1:
+        tail = sorted(
+            (w for w in windows if w[2] not in _seen),
+            key=lambda w: (-need[w[1]], 0 if margin_of.get(w[1], 1.0) < 0.25 else 1, -w[0]),
+        )
+    else:
+        tail = sorted((w for w in windows if w[2] not in _seen),
+                      key=lambda w: (-need[w[1]], -w[0]))
     for w in tail:
         _seen.add(w[2])
         ordered.append(w)
     out, total, used = [], 0, {}
     emitted_fams: set[str] = set()
+    emitted_by_page: dict[int, list[tuple[frozenset[str], str]]] = {}
     first_fit = len(llm_fields) > 1
     for score, name, w in ordered:
         if total + len(w) > budget:
             if not first_fit:
                 break
             continue  # multi-field first-fit: a smaller later window may pack
+        if use_structural and first_fit and used.get(name, 0) > 0:
+            wp = _window_page(w)
+            if wp is not None:
+                ww = _body_words(w)
+                wl = _low(w)
+                if _is_near_dup(ww, wl, emitted_by_page.get(wp, []), thresh=0.75):
+                    continue
         out.append(w)
         total += len(w)
         used[name] = used.get(name, 0) + 1
         emitted_fams.add(name)
+        if use_structural and first_fit:
+            wp = _window_page(w)
+            if wp is not None:
+                emitted_by_page.setdefault(wp, []).append((_body_words(w), _low(w)))
     emitted = "\n".join(out).lower()
 
     def _covered(name: str) -> bool:
@@ -487,39 +660,82 @@ def _targeted_context(doc, llm_fields: list[dict], budget: int = 12000,
         head_only.update(needy)
         for name in needy:
             used[name] = used.get(name, 0) + 1
-    # Depth-1 cross-reference resolution strictly capped at <= 25% of budget
-    # Trace from each field's primary quota picks (never evicting quota/tail windows).
+    # Dependency DAG closure (incoming overrides, outgoing xrefs, rare definitions) capped at <= 25% of budget
     hop_ids: list[str] = []
-    if use_structural and sec_tree is not None and out and total < budget:
-        from .structural import resolve_cross_refs
+    override_ids: list[str] = []
+    def_terms: list[str] = []
+    ext_gaps_out: list[dict] = []
+    if use_structural and sec_tree is not None and out:
+        from ..layout.graph import _canon_bare, _canon_nid, build_graph, expand_dependency_closure
 
+        graph = build_graph(doc, tree=sec_tree)
+        ext_gaps_out = [g.to_dict() for g in graph.external_gaps]
         emitted_ids = {node_id_of[w].strip().lower() for w in out if w in node_id_of}
+        seed_ids = [node_id_of[w] for w in out if w in node_id_of]
         hop_sources = [quota[f["name"]][0][2] for f in llm_fields if quota.get(f["name"])]
         if not hop_sources:
             hop_sources = out[: max(1, len(llm_fields))]
+
+        def _has_seed_override() -> bool:
+            for sid in seed_ids:
+                cn = _canon_nid(sid)
+                br = _canon_bare(cn)
+                if graph.incoming_overrides.get(cn) or graph.incoming_overrides.get(br):
+                    return True
+            return False
+
+        # Reserve up to 20% of budget for buried overrides when a full single-field tail crowds them out
+        if len(llm_fields) == 1 and (budget - total) < 400 and len(out) > 1 and _has_seed_override():
+            reserve = min(1200, int(0.25 * budget))
+            min_keep = max(1, len(llm_fields))
+            while len(out) > min_keep and (budget - total) < reserve:
+                if out[-1].startswith("[Page ") and " head] " in out[-1]:
+                    break
+                dropped = out.pop()
+                total -= len(dropped)
+                dnid = node_id_of.get(dropped)
+                if dnid:
+                    emitted_ids.discard(dnid.strip().lower())
+
         hop_cap = min(int(0.25 * budget), max(0, budget - total))
-        hops = resolve_cross_refs(
-            hop_sources,
-            sec_tree,
-            emitted_ids,
-            clean=clean,
-            max_hop_chars=hop_cap,
-            already_norm_ctx=emitted,
-        )
-        for h_id, h_txt in hops:
-            if total + len(h_txt) > budget:
-                continue
-            out.append(h_txt)
-            total += len(h_txt)
-            hop_ids.append(h_id)
+        if hop_cap >= 80:
+            all_keys = [k for ks in keys_of.values() for k in ks]
+            closure = expand_dependency_closure(
+                graph,
+                seed_ids,
+                seed_texts=hop_sources,
+                seen_node_ids=emitted_ids,
+                clean=clean,
+                max_chars=hop_cap,
+                max_def_chars=min(int(0.20 * budget), hop_cap),
+                already_norm_ctx=emitted,
+                query_terms=all_keys,
+                max_depth=2,
+            )
+            for c_kind, c_id, h_txt in closure["entries"]:
+                if total + len(h_txt) > budget:
+                    continue
+                out.append(h_txt)
+                total += len(h_txt)
+                if c_kind in ("override", "xref"):
+                    hop_ids.append(c_id)
+                if c_kind == "override":
+                    override_ids.append(c_id)
+                elif c_kind == "definition":
+                    def_terms.append(c_id)
 
     for name, st in per_field.items():
         st["sent"] = used.get(name, 0)
         st["covered"] = pre[name]
         st["head"] = name in head_only
+        best_score = round(by_field[name][0][0], 3) if by_field.get(name) else 0.0
+        st["best_score"] = best_score
+        st["has_evidence"] = bool(st["sent"] > 0 and not st["head"] and st["windows"] > 0 and best_score > 0.0)
     stats = {"budget": budget, "chars": total,
              "fallback": not bool(out), "fields": per_field,
-             "structural": use_structural, "hops": hop_ids}
+             "structural": use_structural, "hops": hop_ids,
+             "overrides": override_ids, "definitions": def_terms,
+             "external_gaps": ext_gaps_out}
     if not out:  # nothing scored: full doc fallback (capped)
         out = [f"[Page {pnum}]\n{ctext}" for pnum, ctext in cleaned_pages]
         return "\n\n".join(out)[:100_000], stats

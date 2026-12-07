@@ -2,7 +2,11 @@
 from __future__ import annotations
 
 import re
+import string
 from collections import Counter
+
+_DEL_AZ = str.maketrans("", "", string.ascii_letters)
+_DEL_ASCII = str.maketrans("", "", "".join(chr(i) for i in range(128)))
 
 
 def _script_of(ch: str) -> str | None:
@@ -28,17 +32,23 @@ def _script_of(ch: str) -> str | None:
 
 def _scripts_of(text: str, skip: set) -> tuple[list, float]:
     """Top-2 scripts + CJK share over body lines. Short/empty -> (['unknown'], 0)."""
+    if not text:
+        return ["unknown"], 0.0
+    body = "\n".join(ln for ln in text.splitlines() if not skip or ln.strip() not in skip)
+    if not body:
+        return ["unknown"], 0.0
     counts: Counter = Counter()
-    for ln in (text or "").splitlines():
-        if ln.strip() in skip:
-            continue
-        for ch in ln:
+    ascii_letters = len(body) - len(body.translate(_DEL_AZ))
+    if ascii_letters:
+        counts["latin"] += ascii_letters
+    if not body.isascii():
+        for ch in body.translate(_DEL_ASCII):
             s = _script_of(ch)
             if s:
                 counts[s] += 1
-    if sum(counts.values()) < 20:
-        return ["unknown"], 0.0
     total = sum(counts.values())
+    if total < 20:
+        return ["unknown"], 0.0
     top = [s for s, _ in counts.most_common(2)]
     return top, counts.get("cjk", 0) / total
 

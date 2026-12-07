@@ -150,86 +150,90 @@ def term_end(text: str, start_value: str | None, agree_value: str | None = None,
     # "period of" (generic: storage windows, allegation periods, records).
     # Class 0 tries first in text order, then class 1.
     cands: list[tuple[int, str, str, str, str, str, str]] = []
-    for m in _ANNIV_NUM_RE.finditer(text):
-        tail = m.group(3)
-        if _GAP_VETO_RE.search(m.group(0)):
-            continue
-        sent = _sent_span(text, m.start(), m.end())
-        if _SENT_VETO_RE.search(sent) or _is_def_skip(sent):
-            continue
-        if _START_TAIL_RE.search(tail):
-            if _AGREE_TAIL_RE.search(tail):
+    wins = _merged_windows(text, _TERM_TRIGGER_RE, 360, 180)
+    if not wins:
+        return None
+    for w0, w1 in wins:
+        for m in _ANNIV_NUM_RE.finditer(text, w0, w1):
+            tail = m.group(3)
+            if _GAP_VETO_RE.search(m.group(0)):
+                continue
+            sent = _sent_span(text, m.start(), m.end())
+            if _SENT_VETO_RE.search(sent) or _is_def_skip(sent):
+                continue
+            if _START_TAIL_RE.search(tail):
+                if _AGREE_TAIL_RE.search(tail):
+                    sv = agree_value or start_value or ""
+                    sc = agree_conf if agree_value else start_conf
+                else:
+                    sv = start_value or agree_value or ""
+                    sc = start_conf if start_value else agree_conf
+                cands.append((0, "anniv-eff", sv, sc, sent, m.group(1), m.group(2)))
+        for m in _ANNIV_ORD_RE.finditer(text, w0, w1):
+            tail = m.group(2)
+            if _GAP_VETO_RE.search(m.group(0)):
+                continue
+            sent = _sent_span(text, m.start(), m.end())
+            if _SENT_VETO_RE.search(sent) or _is_def_skip(sent):
+                continue
+            if _START_TAIL_RE.search(tail):
+                tok = m.group(1).lower()
+                n_val = str(_ORDS[tok]) if tok in _ORDS else _re.sub(r"(?:st|nd|rd|th)$", "", tok)
+                if _AGREE_TAIL_RE.search(tail):
+                    sv = agree_value or start_value or ""
+                    sc = agree_conf if agree_value else start_conf
+                else:
+                    sv = start_value or agree_value or ""
+                    sc = start_conf if start_value else agree_conf
+                cands.append((0, "anniv-ord", sv, sc, sent, n_val, "years"))
+        for m in _ANNIV_HY_RE.finditer(text, w0, w1):
+            tail = m.group(2)
+            if _GAP_VETO_RE.search(m.group(0)):
+                continue
+            sent = _sent_span(text, m.start(), m.end())
+            if _SENT_VETO_RE.search(sent) or _is_def_skip(sent):
+                continue
+            if _START_TAIL_RE.search(tail):
+                if _AGREE_TAIL_RE.search(tail):
+                    sv = agree_value or start_value or ""
+                    sc = agree_conf if agree_value else start_conf
+                else:
+                    sv = start_value or agree_value or ""
+                    sc = start_conf if start_value else agree_conf
+                cands.append((0, "anniv-hy", sv, sc, sent, m.group(1), "years"))
+        for m in _TERMHEAD_NUM_RE.finditer(text, w0, w1):
+            if _GAP_VETO_RE.search(m.group(0)):
+                continue
+            s = max(text.rfind(".", 0, m.start()), text.rfind(";", 0, m.start()),
+                    text.rfind("\n", 0, m.start())) + 1
+            nx = min([x for x in (text.find(".", m.end()), text.find(";", m.end()),
+                                  text.find("\n", m.end())) if x >= 0] or [len(text)])
+            sent = text[s:nx]
+            if _SENT_VETO_RE.search(sent) or _is_def_skip(sent):
+                continue
+            if _RENEW_CTX_RE.search(text[s:m.start()]):
+                continue  # renewal context before the head ("automatically renewed
+            # for a period of ..."): a renewal length, not the initial term
+            cls = 1 if _PERIOD_START_RE.match(m.group(0)) else 0
+            cands.append((cls, "initial-agr", agree_value or "", agree_conf, sent.strip(), m.group(1), m.group(2)))
+            cands.append((cls, "initial-eff", start_value or "", start_conf, sent.strip(), m.group(1), m.group(2)))
+        for m in _AFTER_EFF_RE.finditer(text, w0, w1):
+            before = text[max(0, m.start() - 16):m.start()]
+            if _WITHIN_END_RE.search(before):
+                continue  # 'within N units from the Effective' is a deadline, not a term
+            if _GAP_VETO_RE.search(m.group(0)):
+                continue
+            sent = _sent_span(text, m.start(), m.end())
+            if _SENT_VETO_RE.search(sent) or _is_def_skip(sent):
+                continue
+            anchor = m.group(3).lower()
+            if "execution" in anchor or "hereof" in anchor:
                 sv = agree_value or start_value or ""
                 sc = agree_conf if agree_value else start_conf
             else:
                 sv = start_value or agree_value or ""
                 sc = start_conf if start_value else agree_conf
-            cands.append((0, "anniv-eff", sv, sc, sent, m.group(1), m.group(2)))
-    for m in _ANNIV_ORD_RE.finditer(text):
-        tail = m.group(2)
-        if _GAP_VETO_RE.search(m.group(0)):
-            continue
-        sent = _sent_span(text, m.start(), m.end())
-        if _SENT_VETO_RE.search(sent) or _is_def_skip(sent):
-            continue
-        if _START_TAIL_RE.search(tail):
-            tok = m.group(1).lower()
-            n_val = str(_ORDS[tok]) if tok in _ORDS else _re.sub(r"(?:st|nd|rd|th)$", "", tok)
-            if _AGREE_TAIL_RE.search(tail):
-                sv = agree_value or start_value or ""
-                sc = agree_conf if agree_value else start_conf
-            else:
-                sv = start_value or agree_value or ""
-                sc = start_conf if start_value else agree_conf
-            cands.append((0, "anniv-ord", sv, sc, sent, n_val, "years"))
-    for m in _ANNIV_HY_RE.finditer(text):
-        tail = m.group(2)
-        if _GAP_VETO_RE.search(m.group(0)):
-            continue
-        sent = _sent_span(text, m.start(), m.end())
-        if _SENT_VETO_RE.search(sent) or _is_def_skip(sent):
-            continue
-        if _START_TAIL_RE.search(tail):
-            if _AGREE_TAIL_RE.search(tail):
-                sv = agree_value or start_value or ""
-                sc = agree_conf if agree_value else start_conf
-            else:
-                sv = start_value or agree_value or ""
-                sc = start_conf if start_value else agree_conf
-            cands.append((0, "anniv-hy", sv, sc, sent, m.group(1), "years"))
-    for m in _TERMHEAD_NUM_RE.finditer(text):
-        if _GAP_VETO_RE.search(m.group(0)):
-            continue
-        s = max(text.rfind(".", 0, m.start()), text.rfind(";", 0, m.start()),
-                text.rfind("\n", 0, m.start())) + 1
-        nx = min([x for x in (text.find(".", m.end()), text.find(";", m.end()),
-                              text.find("\n", m.end())) if x >= 0] or [len(text)])
-        sent = text[s:nx]
-        if _SENT_VETO_RE.search(sent) or _is_def_skip(sent):
-            continue
-        if _RENEW_CTX_RE.search(text[s:m.start()]):
-            continue  # renewal context before the head ("automatically renewed
-        # for a period of ..."): a renewal length, not the initial term
-        cls = 1 if _PERIOD_START_RE.match(m.group(0)) else 0
-        cands.append((cls, "initial-agr", agree_value or "", agree_conf, sent.strip(), m.group(1), m.group(2)))
-        cands.append((cls, "initial-eff", start_value or "", start_conf, sent.strip(), m.group(1), m.group(2)))
-    for m in _AFTER_EFF_RE.finditer(text):
-        before = text[max(0, m.start() - 16):m.start()]
-        if _WITHIN_END_RE.search(before):
-            continue  # 'within N units from the Effective' is a deadline, not a term
-        if _GAP_VETO_RE.search(m.group(0)):
-            continue
-        sent = _sent_span(text, m.start(), m.end())
-        if _SENT_VETO_RE.search(sent) or _is_def_skip(sent):
-            continue
-        anchor = m.group(3).lower()
-        if "execution" in anchor or "hereof" in anchor:
-            sv = agree_value or start_value or ""
-            sc = agree_conf if agree_value else start_conf
-        else:
-            sv = start_value or agree_value or ""
-            sc = start_conf if start_value else agree_conf
-        cands.append((0, "after-eff", sv, sc, sent.strip(), m.group(1), m.group(2)))
+            cands.append((0, "after-eff", sv, sc, sent.strip(), m.group(1), m.group(2)))
     cands.sort(key=lambda c: c[0])  # stable: class 0 first, text order within class
     for _cls, kind, sv, sv_conf, span, n0, unit in cands:
         sent_start = _term_sentence_start(span)
@@ -283,46 +287,75 @@ def stated_end(text: str, start_value: str | None = None,
         if p is not None:
             refs.append(p)
     min_ref = max(refs) if refs else None
-    pats = [
-        (True, _re.compile(
-            r"(?i)\b(?:expire[sd]?|terminat(?:e[sd]?|ing)|end(?:s|ing)?|conclud(?:e[sd]?|ing)|extended)"
-            r"\s+(?:on\s+|to\s+|through\s+|until\s+|as\s+of\s+|the\s+later\s+of\s+(?:\([i1a]\)\s+)?)?"
-            r"(" + _DATE_SHAPE.pattern + r")"
-        )),
-        (False, _re.compile(
-            r"(?i)\b(?:term|valid\s+for|in\s+(?:full\s+force\s+and\s+)?effect)\b"
-            r"[^.?!\n]{0,80}?\b(?:through|until|to)\s+(" + _DATE_SHAPE.pattern + r")"
-        )),
-    ]
-    for is_verb, pat in pats:
-        for m in pat.finditer(text):
-            sent = _sent_span(text, m.start(), m.end())
-            if _re.search(_SENT_VETO, sent, _re.I):
-                continue
-            if not m.group(0).lower().startswith("extended") and _re.search(
-                r"(?i)\b(?:renew\w*|extension\s+term|subsequent\s+term)\b", sent
-            ):
-                continue
-            p = _D.parse_date(m.group(1))
-            if p is None:
-                continue
-            if min_ref is not None and p <= min_ref:
-                continue
-            val = f"{p[1]}/{p[2]}/{p[0]}"
-            if not return_tier:
-                return (val, sent.strip())
-            tier = (
-                "high"
-                if _re.search(r"(?i)\b(?:agreement|initial\s+term|the\s+term|this\s+term)\b", sent)
-                else "low"
-            )
-            return (val, sent.strip(), tier)
+    wins = _merged_windows(text, _STATED_DATE_TRIGGER_RE, 220, 40)
+    if not wins:
+        return None
+    for is_verb, pat in _STATED_END_PATS:
+        for w0, w1 in wins:
+            for m in pat.finditer(text, w0, w1):
+                sent = _sent_span(text, m.start(), m.end())
+                if _SENT_VETO_RE.search(sent):
+                    continue
+                if not m.group(0).lower().startswith("extended") and _STATED_RENEW_RE.search(sent):
+                    continue
+                p = _D.parse_date(m.group(1))
+                if p is None:
+                    continue
+                if min_ref is not None and p <= min_ref:
+                    continue
+                val = f"{p[1]}/{p[2]}/{p[0]}"
+                if not return_tier:
+                    return (val, sent.strip())
+                tier = "high" if _STATED_HIGH_RE.search(sent) else "low"
+                return (val, sent.strip(), tier)
     return None
 
 
 _START_WORD = _re.compile(
     r"(?i)(?:commenc(?:e[sd]?|ing)|begin(?:s|ning)?|start(?:s|ing)?|effective(?:\s+as\s+of)?)\s+(?:on\s+)?(" + _DATE_SHAPE.pattern + r")"
 )
+
+_TERM_TRIGGER_RE = _re.compile(r"\b(?:years?|months?|weeks?|days?|anniversary)\b", _re.I)
+_STATED_DATE_TRIGGER_RE = _re.compile(r"(?:19|20)\d{2}|\d{1,2}[/\-.]\d{1,2}[/\-.]\d{2,4}")
+_STATED_END_PATS = (
+    (True, _re.compile(
+        r"(?i)\b(?:expire[sd]?|terminat(?:e[sd]?|ing)|end(?:s|ing)?|conclud(?:e[sd]?|ing)|extended)"
+        r"\s+(?:on\s+|to\s+|through\s+|until\s+|as\s+of\s+|the\s+later\s+of\s+(?:\([i1a]\)\s+)?)?"
+        r"(" + _DATE_SHAPE.pattern + r")"
+    )),
+    (False, _re.compile(
+        r"(?i)\b(?:term|valid\s+for|in\s+(?:full\s+force\s+and\s+)?effect)\b"
+        r"[^.?!\n]{0,80}?\b(?:through|until|to)\s+(" + _DATE_SHAPE.pattern + r")"
+    )),
+)
+_STATED_RENEW_RE = _re.compile(r"(?i)\b(?:renew\w*|extension\s+term|subsequent\s+term)\b")
+_STATED_HIGH_RE = _re.compile(r"(?i)\b(?:agreement|initial\s+term|the\s+term|this\s+term)\b")
+_INDEF_TRIGGER_RE = _re.compile(
+    r"\b(?:termin\w+|perpetu\w*|indefinite\w*|evergreen|expir\w*|"
+    r"no\s+(?:fixed\s+|definite\s+)?end|"
+    r"without\s+(?:a\s+fixed\s+|fixed\s+|definite\s+)?(?:end|term\b))",
+    _re.I,
+)
+_INDEF_END_PRE_RE = _re.compile(r"(?i)(?:until|through|ending|expir\w*|terminat\w*\s+on)\s*$")
+
+
+def _merged_windows(text: str, trigger_re: _re.Pattern, pad_left: int, pad_right: int) -> list[tuple[int, int]]:
+    """Coalesce [match - pad_left, match + pad_right] spans to avoid scanning 300k chars redundantly."""
+    n = len(text)
+    wins: list[list[int]] = []
+    for m in trigger_re.finditer(text):
+        lo = m.start() - pad_left
+        if lo < 0:
+            lo = 0
+        hi = m.end() + pad_right
+        if hi > n:
+            hi = n
+        if wins and lo <= wins[-1][1]:
+            if hi > wins[-1][1]:
+                wins[-1][1] = hi
+        else:
+            wins.append([lo, hi])
+    return [(w[0], w[1]) for w in wins]
 
 
 def _term_sentence_start(span: str) -> tuple[int, int, int] | None:
@@ -371,6 +404,7 @@ _INDEF = [
     r"\bwithout\s+(?:a\s+fixed\s+|fixed\s+|definite\s+)?(?:end|expir\w*|term\b)",
     r"\bevergreen\b",
 ]
+_INDEF_RES = tuple(_re.compile(pat, _re.IGNORECASE) for pat in _INDEF)
 _PERP_LIC = _re.compile(
     r"(?i)(?:perpetu\w*\s+(?:[\w,\-]+\s+){0,3}licen[cs]e\b|licen[cs]e\s+(?:grant|rights)\s+(?:are|is|shall\s+be)\s+perpetu\w*)"
 )
@@ -393,31 +427,35 @@ def indefinite_term(text: str, *start_values: str | None) -> tuple[str, str] | N
         if p is not None:
             refs.append(p)
     max_ref = max(refs) if refs else None
-    for pat in _INDEF:
-        for m in _re.finditer(pat, text, _re.IGNORECASE):
-            span = _sent_span(text, m.start(), m.end())
-            if _PERP_LIC.search(span):
-                continue
-            has_end_date = False
-            for x in _DATE_SHAPE.finditer(span):
-                try:
-                    p = _D.parse_date(x.group(0))
-                except Exception:
-                    p = None
-                if p is None:
+    wins = _merged_windows(text, _INDEF_TRIGGER_RE, 200, 120)
+    if not wins:
+        return None
+    for pat_re in _INDEF_RES:
+        for w0, w1 in wins:
+            for m in pat_re.finditer(text, w0, w1):
+                span = _sent_span(text, m.start(), m.end())
+                if _PERP_LIC.search(span):
                     continue
-                if max_ref is not None:
-                    if p > max_ref:
-                        has_end_date = True
-                        break
-                else:
-                    pre = span[max(0, x.start() - 25):x.start()]
-                    if _re.search(r"(?i)(?:until|through|ending|expir\w*|terminat\w*\s+on)\s*$", pre):
-                        has_end_date = True
-                        break
-            if has_end_date:
-                continue
-            return ("perpetual", span.strip())
+                has_end_date = False
+                for x in _DATE_SHAPE.finditer(span):
+                    try:
+                        p = _D.parse_date(x.group(0))
+                    except Exception:
+                        p = None
+                    if p is None:
+                        continue
+                    if max_ref is not None:
+                        if p > max_ref:
+                            has_end_date = True
+                            break
+                    else:
+                        pre = span[max(0, x.start() - 25):x.start()]
+                        if _INDEF_END_PRE_RE.search(pre):
+                            has_end_date = True
+                            break
+                if has_end_date:
+                    continue
+                return ("perpetual", span.strip())
     return None
 
 def _sent_span(text: str, s: int, e: int) -> str:

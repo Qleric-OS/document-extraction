@@ -322,10 +322,13 @@ def finalize_ocr_result(
     engine: str = "custom",
     page_width: float = 612.0,
     page_height: float = 792.0,
+    min_mean_conf: float = _OCR_MIN_MEAN_CONF,
+    max_garbled_ratio: float = _OCR_MAX_GARBLED_RATIO,
+    min_words: int = _OCR_MIN_WORDS,
 ) -> OcrPageResult:
     """Validate word count/confidence/noise floors and build XY-Cut OCR TextBlocks."""
     raw_n = len(words) if raw_count is None else raw_count
-    if raw_n < _OCR_MIN_WORDS and len(words) < _OCR_MIN_WORDS:
+    if raw_n < min_words and len(words) < min_words:
         return OcrPageResult(
             text="",
             words=(),
@@ -340,7 +343,7 @@ def finalize_ocr_result(
             sum(1 for w in words if _is_garbled_token(w.text)) / len(words)
             if words else 0.0
         )
-    if mean_conf < _OCR_MIN_MEAN_CONF or (len(words) >= 8 and garbled_ratio > _OCR_MAX_GARBLED_RATIO) or len(words) < _OCR_MIN_WORDS:
+    if mean_conf < min_mean_conf or (len(words) >= 8 and garbled_ratio > max_garbled_ratio) or len(words) < min_words:
         return OcrPageResult(
             text="",
             words=(),
@@ -410,17 +413,13 @@ def ocr_words_to_tables(
     page_number: int,
     page_height: float,
 ) -> list[Table]:
-    """Extract whitespace tables from OCR word coordinates when multi-column rows align."""
+    """Extract bbox-grounded tables from OCR word coordinates when multi-column rows align."""
     if len(words) < 6:
         return []
     try:
-        from qleric.tables.segments import find_word_tables
+        from qleric.tables.ocr_tables import build_ocr_tables
 
-        wtuples = [
-            (w.bbox[0], w.bbox[1], w.bbox[2], w.bbox[3], w.text, w.block_num, w.line_num, idx)
-            for idx, w in enumerate(words)
-        ]
-        return find_word_tables(wtuples, page_number, page_height)
+        return build_ocr_tables(words, page_number, page_height)
     except Exception:
         return []
 
@@ -465,7 +464,7 @@ def parse_image(
         img_height=img_h,
     )
     if res.status == "low-quality":
-        raise LowQualityScan(f"Scanned image below OCR confidence floor (mean_conf={res.mean_conf:.2f} < 0.45).")
+        raise LowQualityScan(f"Scanned image below OCR confidence floor (mean_conf={res.mean_conf:.2f}).")
     if res.status != "ok" or not res.text.strip():
         raise NoTextLayer(f"OCR image intake yielded no readable text ({res.status}).")
 

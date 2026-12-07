@@ -60,9 +60,11 @@ def compile_field(f: dict) -> dict:
         except re.error:
             norm_any_re = None
             norm_any_key = None
+    anchors_low = tuple(a.lower() for a in (f.get("anchors") or ()))
     return {
         "field": f,
-        "anchors_low": tuple(a.lower() for a in (f.get("anchors") or ())),
+        "anchors_low": anchors_low,
+        "max_anchor_len": max((len(a) for a in anchors_low), default=0),
         "value_first": bool(f.get("value_first")),
         "norm_pats": tuple((p, _compile(p, re.IGNORECASE)) for p in pats),
         "norm_any_re": norm_any_re,
@@ -81,24 +83,20 @@ def _score_span_compiled(span: str, cf: dict,
                          span_idx: int = -1,
                          *,
                          label_low: str | None = None,
+                         span_low: str | None = None,
                          min_threshold: float | None = None,
-                         need_low_raw: bool = True) -> tuple[float, set, float]:
+                         need_low_raw: bool = True,
+                         check_vf: bool = True,
+                         check_couple: bool = True,
+                         check_trig: bool = True) -> tuple[float, set, float]:
     """Score one span using pre-compiled field regexes; returns (score, mechs, raw)."""
     headings_low = cf["headings_low"]
     couple_res = cf["couple_res"]
     demote_res = cf["demote_res"]
     trig_res = cf["trig_res"]
-    min_cutoff = 0.0
-    if min_threshold is not None and not headings_low and not couple_res and not trig_res:
-        if not cf["value_first"]:
-            min_cutoff = min_threshold
-        elif not need_low_raw:
-            min_cutoff = SPAN_DEFAULTS["value_first_floor"]
-    raw = score_lowered(span, cf["anchors_low"], label_low=label_low, min_cutoff=min_cutoff)
-    s = raw
-    mechs: set = set()
-    if cf["value_first"]:
-        hit = False
+
+    hit = False
+    if check_vf and cf["value_first"]:
         norm_any_re = cf.get("norm_any_re")
         if norm_any_re is not None:
             key = (cf["norm_any_key"], span_idx) if (norm_cache is not None and span_idx >= 0) else None
@@ -121,38 +119,58 @@ def _score_span_compiled(span: str, cf: dict,
                 if matched:
                     hit = True
                     break
+
+    trig_hit = bool(check_trig and trig_res and any(tr.search(span) for tr in trig_res))
+    max_up = (
+        (SPAN_DEFAULTS["headings_bonus"] if headings_low else 0.0)
+        + (SPAN_DEFAULTS["couple_bonus"] if (check_couple and couple_res) else 0.0)
+    )
+    min_cutoff = 0.0
+    if min_threshold is not None:
         if hit:
-            # distinctive shape admits the span; anchors decide rank
-            s = max(s, SPAN_DEFAULTS["value_first_floor"]) + SPAN_DEFAULTS["value_first_bonus"]
-            mechs.add("value_first")
-    if trig_res and any(tr.search(span) for tr in trig_res):
+            min_cutoff = 0.0 if need_low_raw else SPAN_DEFAULTS["value_first_floor"]
+        elif trig_hit:
+            min_cutoff = 0.0 if need_low_raw else min_threshold
+        else:
+            min_cutoff = max(0.0, min_threshold - max_up)
+
+    raw = score_lowered(
+        span,
+        cf["anchors_low"],
+        label_low=label_low,
+        min_cutoff=min_cutoff,
+        max_anchor_len=cf.get("max_anchor_len", 0),
+    )
+    s = raw
+    mechs: set = set()
+    if hit:
+        # distinctive shape admits the span; anchors decide rank
+        s = max(s, SPAN_DEFAULTS["value_first_floor"]) + SPAN_DEFAULTS["value_first_bonus"]
+        mechs.add("value_first")
+    if trig_hit:
         # pronominal reference: admit for backward resolution
         s = max(s, SPAN_DEFAULTS["span_threshold"] + 1.0)
         mechs.add("resolve_trigger")
-    if min_threshold is not None:
-        max_up = (
-            (SPAN_DEFAULTS["headings_bonus"] if headings_low else 0.0)
-            + (SPAN_DEFAULTS["couple_bonus"] if couple_res else 0.0)
-        )
-        if s + max_up <= min_threshold:
-            return s, mechs, raw
+    if min_threshold is not None and s + max_up <= min_threshold:
+        return s, mechs, raw
     if headings_low:
-        span_low = span.lower()
+        sl = span_low if span_low is not None else span.lower()
         for h in headings_low:
-            if h in span_low:
+            if h in sl:
                 s += SPAN_DEFAULTS["headings_bonus"]  # field's own section heading
                 mechs.add("headings")
                 break
-    for pat in couple_res:
-        if pat.search(span):
-            s += SPAN_DEFAULTS["couple_bonus"]  # verb+value tight adjacency
-            mechs.add("couple")
-            break
+    if check_couple and couple_res:
+        for pat in couple_res:
+            if pat.search(span):
+                s += SPAN_DEFAULTS["couple_bonus"]  # verb+value tight adjacency
+                mechs.add("couple")
+                break
     if min_threshold is not None and s <= min_threshold:
         return s, mechs, raw
     for pat in demote_res:
         if pat.search(span):
-            s -= SPAN_DEFAULTS["demote_penalty"]  # decoy context (incorporation/address)
+            s -= SPAN_DEFAULTS["demote_penalty"]  # decoy context
             mechs.add("demote")
             break
     return s, mechs, raw

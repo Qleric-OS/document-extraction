@@ -10,6 +10,9 @@ __all__ = [
     "stitch_tables",
     "table_to_json",
     "tables_to_json",
+    "verify_result",
+    "export_proof",
+    "verify_proof",
 ]
 
 
@@ -43,4 +46,13 @@ def __getattr__(name: str):
     if name == "tables_to_json":
         from .tables.hierarchy import tables_to_json
         return tables_to_json
+    if name == "verify_result":
+        from .verify import verify_result
+        return verify_result
+    if name == "export_proof":
+        from .verify import export_proof
+        return export_proof
+    if name == "verify_proof":
+        from .verify import verify_proof
+        return verify_proof
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

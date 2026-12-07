@@ -16,10 +16,11 @@ def parse(
     *,
     lazy: bool = False,
     ocr_engine: OcrEngine | None = None,
+    ocr_max_pages: int | None = None,
 ) -> Document:
     ext = extension.lower().lstrip(".")
     if ext == "pdf":
-        return parse_pdf(data, ocr_lang, lazy=lazy, ocr_engine=ocr_engine)
+        return parse_pdf(data, ocr_lang, lazy=lazy, ocr_engine=ocr_engine, ocr_max_pages=ocr_max_pages)
     if ext == "docx":
         return parse_docx(data)
     if ext in ("html", "htm", "xhtml"):
