@@ -269,7 +269,7 @@ def main() -> int:
     ms = t_dispatch / max(tot_tables, 1) * 1000
     print(f"PUBTABLES_MERGED (n={len(samples)}): tables={tot_tables} truth_cells={tot_truth} claimed={tot_claimed} "
           f"P={prec:.4f} R={rec:.4f} ungrounded={ungrounded} dispatch={ms:.2f}ms/table cost=$0")
-    ok = len(samples) >= args.n and prec >= 0.95 and rec >= 0.85 and ungrounded == 0 and ms < 5.0
+    ok = len(samples) >= args.n and round(prec, 4) >= 0.959 and round(rec, 4) >= 0.965 and ungrounded == 0 and ms < 5.0
     print("EXIT-CRITERION", "PASS" if ok else "FAIL")
     return 0 if ok else 1
 

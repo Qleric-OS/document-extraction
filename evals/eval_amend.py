@@ -50,7 +50,7 @@ def _load(pdf: str):
     if not p.is_absolute():
         p = Path.cwd() / pdf if (Path.cwd() / pdf).exists() else Path("samples/amend_corpus") / p.name
     return parse(p.read_bytes(), "pdf")
-def main(corpus: str = "samples/amend_corpus/amend_corpus.jsonl") -> None:
+def main(corpus: str = "samples/amend_corpus/amend_corpus.jsonl") -> int:
     rows = [json.loads(line) for line in open(corpus)]
     tp = fp = stale = bhit = 0
     rec_sum = prec_sum = 0.0
@@ -137,7 +137,11 @@ def main(corpus: str = "samples/amend_corpus/amend_corpus.jsonl") -> None:
     print(f"operative: {tp}/{n} = {tp/max(n,1):.2f}  chain_recall={rec_sum/max(n,1):.2f}  "
           f"chain_precision={prec_sum/max(n,1):.2f}  stale={stale}  baseline(base-only)={bhit}/{n}")
     print(f"abstain: {abst_ok}/{abst_tot}  diagnostic: {d_tp}/{d_tp+d_fp} (informative only)")
+    exp_n = {"amend_corpus.jsonl": 46, "renew_corpus.jsonl": 59}.get(corpus.rsplit("/", 1)[-1])
+    ok = tp == n and stale == 0 and abst_ok == abst_tot and (exp_n is None or n == exp_n)
+    print("EXIT-CRITERION", "PASS" if ok else "FAIL")
+    return 0 if ok else 1
 
 
 if __name__ == "__main__":
-    main(sys.argv[1] if len(sys.argv) > 1 else "samples/amend_corpus/amend_corpus.jsonl")
+    sys.exit(main(sys.argv[1] if len(sys.argv) > 1 else "samples/amend_corpus/amend_corpus.jsonl"))

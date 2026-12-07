@@ -4,7 +4,7 @@ from __future__ import annotations
 import io
 from typing import Iterable
 
-from .columns import _reorder_page
+from .columns import _MAX_TABLE_DRAWINGS, _reorder_page
 from .errors import EncryptedPDF, LowQualityScan, NoTextLayer
 from .images import _page_images
 from .ocr import OcrEngine, _ocr_page_rich, _tesseract_version, ocr_words_to_tables
@@ -63,11 +63,10 @@ def _has_ruled_grid(drawings: list, page_rect=None) -> bool:
 
 def _tables_from_pdf_page(page, number: int, words: list | None = None) -> list[Table]:
     try:
-        # Lines-strategy needs vector rulings; drawing-less or underline-only pages
-        # go straight to whitespace segmentation. Ruled grids with headers but no
-        # body rows fall back to whitespace below the header.
+        # Lines-strategy needs vector rulings; drawing-less, underline-only,
+        # or vector-dense figure pages go straight to whitespace segmentation.
         drawings = page.get_drawings()
-        if not drawings or not _has_ruled_grid(drawings, page.rect):
+        if not drawings or len(drawings) > _MAX_TABLE_DRAWINGS or not _has_ruled_grid(drawings, page.rect):
             return _word_tables_from_page(page, number, words=words)
         finder = page.find_tables()
     except Exception:

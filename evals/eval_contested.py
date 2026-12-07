@@ -91,7 +91,7 @@ def main(manifest: str = "samples/contested_corpus/contested_corpus.jsonl") -> i
     false_abstain = ctrl_fa / max(ctrl_tot, 1)
     print(f"CONTESTED_CORPUS: abstain={pos_ok}/{pos_tot} ({abstain_rate:.4f}) "
           f"false_abstain={ctrl_fa}/{ctrl_tot} ({false_abstain:.4f}) fg={fg} cost=$0")
-    passed = pos_ok == pos_tot and false_abstain <= 0.05 and fg == 0
+    passed = pos_ok == pos_tot == 30 and ctrl_fa == 0 and ctrl_tot == 20 and fg == 0
     print("EXIT-CRITERION", "PASS" if passed else "FAIL")
     return 0 if passed else 1
 

@@ -20,7 +20,7 @@ def norm(s: str) -> str:
     return " ".join((s or "").split())
 
 
-def main(corpus: str = "samples/retrieve_corpus/retrieve_corpus.jsonl") -> None:
+def main(corpus: str = "samples/retrieve_corpus/retrieve_corpus.jsonl") -> int:
     rows = [json.loads(line) for line in open(corpus)]
     by_kind: dict[str, list] = {}
     chars = 0
@@ -48,7 +48,11 @@ def main(corpus: str = "samples/retrieve_corpus/retrieve_corpus.jsonl") -> None:
             tot_n += len(hits)
     print(f"scored recall (clean+paraphrase): {tot_hit}/{tot_n} = {tot_hit/max(tot_n,1):.2f}  "
           f"avg_chars={chars/len(rows):.0f}")
+    avg = chars / len(rows)
+    ok = tot_hit == tot_n == 12 and avg <= 220
+    print("EXIT-CRITERION", "PASS" if ok else "FAIL")
+    return 0 if ok else 1
 
 
 if __name__ == "__main__":
-    main(sys.argv[1] if len(sys.argv) > 1 else "samples/retrieve_corpus/retrieve_corpus.jsonl")
+    sys.exit(main(sys.argv[1] if len(sys.argv) > 1 else "samples/retrieve_corpus/retrieve_corpus.jsonl"))

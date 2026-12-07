@@ -238,3 +238,8 @@ if __name__ == "__main__":
     if out:
         with open(out, "w") as f:
             json.dump(r, f, indent=2)
+    lh = sum(d["hit"] for d in r["per_field"].values() if d.get("strategy") != "llm")
+    lt = sum(d["total"] for d in r["per_field"].values() if d.get("strategy") != "llm")
+    ok = not r["false_grounds"] and (deep or limit or lh == lt == 400)
+    print("EXIT-CRITERION", "PASS" if ok else "FAIL")
+    sys.exit(0 if ok else 1)

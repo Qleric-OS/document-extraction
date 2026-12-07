@@ -114,7 +114,7 @@ def main(manifest: str = "samples/patch_corpus/patch_corpus.jsonl") -> int:
     for dom, (ok, n) in stats.items():
         print(f"  {dom:<8} {ok}/{n} ({ok/max(n,1):.2f})")
     print(f"PATCH_CORPUS (n={tot_n}): operative={tot_ok}/{tot_n} ({acc:.4f}) chain_R={cr:.4f} chain_P={cp:.4f} stale={stale} fg={fg} cost=$0")
-    passed = acc >= 0.90 and cr >= 0.95 and cp >= 0.95 and stale == 0 and fg == 0
+    passed = tot_ok == tot_n == 60 and cr >= 0.95 and cp >= 0.95 and stale == 0 and fg == 0
     print("EXIT-CRITERION", "PASS" if passed else "FAIL")
     return 0 if passed else 1
 

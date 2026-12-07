@@ -30,11 +30,24 @@ The goal is to keep shrinking the share of work that needs a model, until readin
 - **Known cost.** Every response lists model calls, tokens and dollars spent. With no key the cost is $0, because no model gets called.
 - **No key needed to start.** Everything plain code can do runs locally. Add your own key for any OpenAI-compatible provider (OpenAI, Claude, Gemini, or a local model through Ollama) when you want the rest.
 - **Your documents stay with you.** With no key, nothing leaves your machine. With a key, the model gets the relevant passages, not the whole file.
+- **Full reads with a receipt.** `coverage="full"` walks every readable page and records what it saw, page by page — or certifies an absence (`CERTIFIED_ABSENT`) instead of guessing.
+- **Verdicts you can audit.** Every field gets a Decision Gate verdict (`VERIFIED`, `NEEDS_REVIEW`, `ABSTAIN_CERTIFIED`), exportable as a tamper-evident proof bundle.
+
+## Install
+
+```bash
+pip install -e .                # core: PDF, DOCX, HTML, tables, keyless depth
+pip install -e ".[ocr]"         # RapidOCR for scans (or use system tesseract: no package needed)
+pip install -e ".[dense]"       # ONNX reranker plugin
+pip install -e ".[api]"         # the HTTP server below
+pip install -e ".[cli]"         # .env auto-loading
+```
+
+Core is two packages (`pymupdf`, `rapidfuzz`). Everything else is an extra.
 
 ## Try it
 
 ```bash
-pip install -e .
 qleric invoice.pdf --pack invoice                # JSON to stdout
 qleric contract.pdf --pack contract --annotate   # also writes a highlighted PDF
 ```
@@ -66,6 +79,7 @@ What comes back (trimmed):
 **Other ways to run it:**
 
 ```bash
+pip install -e ".[api]"
 python api.py      # HTTP: curl -F file=@invoice.pdf -F pack=invoice localhost:5000/analyze
 docker build -t qleric . && docker run -p 5000:5000 qleric
 ```
@@ -79,6 +93,60 @@ result = query(parse(data, "pdf"), INVOICE_FIELDS, data)
 ```
 
 > The HTTP server spends your model key on every request. If you expose it, set `API_TOKEN` and put it behind a proxy.
+
+## Going further
+
+**Read the whole file, not just the hits.** Targeted mode reads the best windows; full mode reads every page and proves it:
+
+```python
+from qleric import parse, query
+from qleric.packs import CONTRACT_FIELDS
+
+doc = parse(open("contract.pdf", "rb").read(), "pdf")
+result = query(doc, CONTRACT_FIELDS, deep=False, coverage="full")
+print(result["meta"]["coverage"]["coverage_ratio"])  # 1.0 when every page was read
+print(result["fields"]["governing_law"].get("abstain_kind"))  # UNVERIFIED_KEYLESS without a key
+```
+
+Fields the full read never finds come back with a typed reason instead of
+a guess: `CERTIFIED_ABSENT` once a deep read has seen every page
+(`UNVERIFIED_KEYLESS` without a key, `UNVERIFIED_*` for pages it couldn't
+inspect).
+
+**Ship proof, not just values.** A proof bundle replays offline: digest, quotes, coverage and invariants all re-verified at $0:
+
+```python
+from qleric import export_proof, parse, query, verify_proof
+from qleric.packs import INVOICE_FIELDS
+
+doc = parse(open("invoice.pdf", "rb").read(), "pdf")
+result = query(doc, INVOICE_FIELDS)
+bundle = export_proof(result, doc)
+print(verify_proof(bundle, doc)["ok"])  # True — everything replays
+```
+
+**Work with the document as data.** Sections, tables and key-values without re-parsing:
+
+```python
+from qleric import tables_to_json, to_ir, to_markdown
+
+ir = to_ir(doc)               # sections, tables, key-values as data
+print(to_markdown(doc)[:200])
+print(tables_to_json(doc))    # every table as JSON, with cell positions
+```
+
+**More formats.** HTML and SEC EDGAR iXBRL parse natively; DOCX covers paragraphs, tables, merged cells and Track Changes revisions:
+
+```python
+parse(open("filing.html", "rb").read(), "html")
+parse(open("contract.docx", "rb").read(), "docx")
+```
+
+**Scans.** Pages with no text layer go through OCR automatically: system Tesseract if present (zero extra packages), or the ONNX engine via `pip install -e ".[ocr]"` (`OCR_LANG` sets the language):
+
+```python
+doc = parse(open("scan.pdf", "rb").read(), "pdf", "eng")
+```
 
 ## Packs
 
@@ -96,10 +164,14 @@ Financial statement tables are available from Python (`FINANCIAL_FIELDS`). That 
 Your own fields are plain dictionaries. Give each one a name, a strategy, and some hints:
 
 ```python
+from qleric import parse, query
+
 fields = [
     {"name": "po_number", "strategy": "local", "anchors": ["po number", "purchase order"]},
     {"name": "payment_terms", "strategy": "llm", "hint": "when and how payment is due"},
 ]
+result = query(parse(open("invoice.pdf", "rb").read(), "pdf"), fields, deep=False)
+print({k: v.get("value") for k, v in result["fields"].items()})
 ```
 
 The full list of field options is in [`qleric/packs/__init__.py`](qleric/packs/__init__.py).
@@ -112,13 +184,15 @@ On the built-in test set of 105 messy synthetic documents, **with no model at al
 - 0 answers that pointed to the wrong place in the document
 - the other 137 (names, skills, sellers) come back as honest blanks until a model is allowed in
 
+325 unit tests and a 15-suite $0 regression battery hold the line (`python3 evals/run_battery.py`).
+
 Run it yourself with `python evals/eval.py samples/corpus/corpus.jsonl`. You can also check it against your own files: put PDFs in `samples/real/` and expected answers in `evals/real_truth_local.py`, then run `python -m evals.validate_real`. Git ignores both, so they stay on your machine.
 
 <img src="assets/figures/results.svg" width="800" alt="Keyless results per field type: share of fields answered by plain code at zero cost">
 
 ## Status
 
-Early and moving fast. The API may change. MCP tools for plugging qleric into your own assistant (`python -m qleric.mcp`) are experimental.
+v1.0 (Phases 1–5: keyless depth, long-doc coverage, cross-doc resolution, decision gates, proof bundles). The API may still evolve. MCP tools for plugging qleric into your own assistant (`python -m qleric.mcp`) are experimental.
 
 **Known gap:** when you ask for a field the document doesn't have, plain code can sometimes latch onto a similar-looking line instead of returning a blank. For example, a `po_number` request on an invoice with no PO came back with the invoice number. The quote is always real text from the page, but it can be the wrong text. Check results on new field types until this is fixed.
 

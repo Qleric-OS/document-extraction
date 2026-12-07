@@ -12,9 +12,17 @@ _GUTTER_HALF = 6.0  # pt half-width of the mid strip; catches gutters >=12pt.
                     # short-line layouts fall back on the prose-shape guards.
 
 
+# find_tables() is quadratic in vector drawings inside PyMuPDF
+# (clean_graphics): a 19k-drawing figure page costs 84s. Ruled tables
+# never approach 1k drawings, so lattice detection skips above that.
+_MAX_TABLE_DRAWINGS = 1000
+
+
 def _table_bboxes(page) -> list:
     """Table rects for column exclusion. Called only on 2-col-looking pages."""
     try:
+        if len(page.get_drawings()) > _MAX_TABLE_DRAWINGS:
+            return []
         return [tuple(t.bbox) for t in page.find_tables()]
     except Exception:
         return []

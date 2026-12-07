@@ -1,6 +1,6 @@
 [project]
 name = "qleric"
-version = "0.3.0"
+version = "1.0.0"
 description = "Grounded document extraction. Every value ships with verbatim + page + bbox."
 readme = "README.md"
 requires-python = ">=3.10"

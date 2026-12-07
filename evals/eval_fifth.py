@@ -48,7 +48,7 @@ def _stale_hit(sup: list, v: str) -> bool:
     return False
 
 
-def main(corpus: str = "samples/fifth_corpus/fifth_corpus.jsonl") -> None:
+def main(corpus: str = "samples/fifth_corpus/fifth_corpus.jsonl") -> int:
     rows = [json.loads(line) for line in open(corpus)]
     tp = fp = stale = 0
     rec_sum = prec_sum = 0.0
@@ -104,6 +104,10 @@ def main(corpus: str = "samples/fifth_corpus/fifth_corpus.jsonl") -> None:
     print(f"operative: {tp}/{n} = {tp/max(n,1):.2f}  chain_recall={rec_sum/max(n,1):.2f}  "
           f"chain_precision={prec_sum/max(n,1):.2f}  stale={stale}")
     print(f"abstain: {abst_ok}/{abst_tot}")
+    exp_n = {"fifth_corpus.jsonl": 11}.get(corpus.rsplit("/", 1)[-1])
+    ok = tp == n and stale == 0 and abst_ok == abst_tot and (exp_n is None or n == exp_n)
+    print("EXIT-CRITERION", "PASS" if ok else "FAIL")
+    return 0 if ok else 1
 
 
 def _norm(v: str) -> str:
@@ -111,4 +115,4 @@ def _norm(v: str) -> str:
 
 
 if __name__ == "__main__":
-    main(sys.argv[1] if len(sys.argv) > 1 else "samples/fifth_corpus/fifth_corpus.jsonl")
+    sys.exit(main(sys.argv[1] if len(sys.argv) > 1 else "samples/fifth_corpus/fifth_corpus.jsonl"))

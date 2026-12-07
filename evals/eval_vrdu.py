@@ -278,7 +278,7 @@ def main() -> int:
     ms_doc = t_query / max(docs_eval, 1) * 1000
     print(f"VRDU_ADBUY (n={docs_eval}): micro_F1={micro_f1:.4f} (P={micro_p:.3f} R={micro_r:.3f}) "
           f"macro_F1={macro_f1:.4f} fg={false_grounds} query={ms_doc:.1f}ms/doc cost=$0")
-    ok = docs_eval >= args.n and micro_f1 >= 0.80 and false_grounds == 0 and ms_doc < 50.0
+    ok = docs_eval >= args.n and round(micro_f1, 4) >= 0.8362 and false_grounds == 0 and ms_doc < 50.0
     print("EXIT-CRITERION", "PASS" if ok else "FAIL")
     return 0 if ok else 1
 

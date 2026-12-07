@@ -1,0 +1,80 @@
+"""v1.0 closing §13.4: canonical $0 standing battery.
+
+Runs the 15 standing regression gates sequentially and exits 0 iff every
+floor holds (floors indexed in evals/README.md). eval_reading.py runs
+standalone-first: it measures XY-Cut/IR latency and must be timed
+uncontended.
+
+Usage: python3 evals/run_battery.py
+"""
+from __future__ import annotations
+
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+# (suite id, invocations, floor). eval_amend covers L1 + L2 corpora.
+SUITES: list[tuple[str, list[list[str]], str]] = [
+    ("eval_reading", [["evals/eval_reading.py"]], "XY-Cut>=0.96 IR<20ms ug=0"),
+    ("eval", [["evals/eval.py"]], "LOCAL 400/400 fg=0"),
+    ("eval_amend L1+L2", [["evals/eval_amend.py"],
+                           ["evals/eval_amend.py", "samples/renew_corpus/renew_corpus.jsonl"]],
+     "46/46 + 59/59 stale=0"),
+    ("eval_fifth", [["evals/eval_fifth.py"]], "11/11 stale=0"),
+    ("eval_retrieve", [["evals/eval_retrieve.py"]], "12/12 avg<=220"),
+    ("score_tables", [["evals/score_tables.py"]], "4/4"),
+    ("score_table_corpus", [["evals/score_table_corpus.py"]], "merged 6/6"),
+    ("eval_pubtables", [["evals/eval_pubtables.py"]], "P>=0.959 R>=0.965 ug=0"),
+    ("eval_tables_leg10", [["evals/eval_tables_leg10.py"]], "Leg10 PASS"),
+    ("eval_hrdoc", [["evals/eval_hrdoc.py"]], ">=0.8075"),
+    ("eval_vrdu", [["evals/eval_vrdu.py"]], ">=0.8362 fg=0"),
+    ("eval_patch", [["evals/eval_patch.py"]], "60/60 fg=0"),
+    ("eval_contested", [["evals/eval_contested.py"]], "30/30 0FA fg=0"),
+    ("eval_leg16", [["evals/eval_leg16.py"]], "45/45 F1=1 graph<25ms"),
+    ("eval_leg18", [["evals/eval_leg18.py"]], "100% proof<1ms 30/30"),
+]
+
+TIMEOUT_S = 600
+
+
+def _run_one(argv: list[str]) -> tuple[int, float, str]:
+    t0 = time.perf_counter()
+    try:
+        p = subprocess.run([sys.executable, *argv], cwd=ROOT, capture_output=True,
+                           text=True, timeout=TIMEOUT_S)
+        return p.returncode, time.perf_counter() - t0, (p.stdout + p.stderr)[-1500:]
+    except subprocess.TimeoutExpired:
+        return 124, time.perf_counter() - t0, f"TIMEOUT after {TIMEOUT_S}s"
+
+
+def main() -> int:
+    print(f"qleric standing battery: {len(SUITES)} $0 suites, sequential", flush=True)
+    rows = []
+    failed = False
+    t_all = time.perf_counter()
+    for sid, commands, floor in SUITES:
+        ok_all, wall_all, tail = True, 0.0, ""
+        for argv in commands:
+            rc, wall, out = _run_one(argv)
+            wall_all += wall
+            tail = out
+            if rc != 0:
+                ok_all = False
+                break
+        rows.append((sid, ok_all, wall_all, floor, tail))
+        print(f"  [{'PASS' if ok_all else 'FAIL'}] {sid:<22} {wall_all:6.1f}s  {floor}", flush=True)
+        failed = failed or not ok_all
+    total = time.perf_counter() - t_all
+    print(f"\nSTANDING_BATTERY: {'PASS' if not failed else 'FAIL'} "
+          f"({sum(1 for r in rows if r[1])}/{len(rows)} suites, {total:.1f}s)", flush=True)
+    for sid, ok_all, wall_all, floor, tail in rows:
+        if not ok_all:
+            print(f"\n--- {sid} FAIL ({wall_all:.1f}s, floor: {floor}) ---\n{tail}")
+    return 0 if not failed else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

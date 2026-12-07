@@ -363,7 +363,7 @@ def main() -> int:
     acc_adv, adv_ms, fg, dup_tbl, ir_ms = eval_adversarial_suite()
     n_real, real_ir_ms, real_md_ms, real_ug = eval_real_ir_10_50pp()
     ok = (
-        (hr_pages == 0 or acc_hr >= 0.92)
+        (hr_pages == 0 or acc_hr >= 0.96)
         and acc_adv >= 0.92
         and max(hr_ms, adv_ms) < 5.0
         and ir_ms < 20.0

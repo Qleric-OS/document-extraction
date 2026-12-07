@@ -275,7 +275,7 @@ def main() -> int:
           f"latency={t_proc/len(teds_scores)*1000:.1f}ms/doc")
     for s, aid, npred, ngt, dist in sorted(teds_scores)[:5]:
         print(f"  worst: {aid} teds={s:.3f} pred={npred} gt={ngt} dist={dist}")
-    ok = len(teds_scores) >= args.n and mean_teds >= 0.80
+    ok = len(teds_scores) >= args.n and round(mean_teds, 4) >= 0.8075
     print("EXIT-CRITERION", "PASS" if ok else "FAIL")
     return 0 if ok else 1
 

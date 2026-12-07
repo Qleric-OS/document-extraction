@@ -3,8 +3,7 @@
 Per doc: query line_items, classify emitted rows as hits / footer-FP /
 decoy-FP / other-FP against jsonl truth, and report detection per shape.
 Borderless docs are EXPECTED detection misses (ingest cliff: recorded,
-not gated). Exit 0 = ran clean; numbers are the baseline, thresholds
-belong to follow-up fix slices.
+not gated). Exit 0 iff the merged-shape floor holds (6/6, zero FP).
 
 Usage: PYTHONPATH=. python3 evals/score_table_corpus.py
 """
@@ -79,7 +78,10 @@ def main() -> int:
         rec = f"{s['hit']}/{s['exp']}"
         prec = f"{s['hit']}/{s['got']}" if s["got"] else "—/0"
         print(f"{shape:<11}{s['n']:>5}{rec:>9}{prec:>7}{s['ffp']:>8}{s['dfp']:>9}")
-    return 0
+    m = agg.get("merged") or {}
+    ok = (m.get("hit"), m.get("exp")) == (6, 6) and not m.get("ffp") and not m.get("dfp") and not m.get("ofp")
+    print("EXIT-CRITERION", "PASS" if ok else "FAIL")
+    return 0 if ok else 1
 
 
 if __name__ == "__main__":
