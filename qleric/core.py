@@ -5,18 +5,20 @@ Regex survives only as span normalizer, never as extraction strategy.
 """
 from __future__ import annotations
 
+import io
 import os
 import re as _re
-from typing import Literal
+from typing import Literal, Sequence
 from . import grounding, highlight, local
 from .documents import Document
 from .lm import DEFAULT_BIG_MODEL, LMError, chat, has_key
-from .local import TUNE
 from .layout.kv import find_kv
-from .layout.sections import find_section
+from .layout.sections import find_section, prepare_section_index
 from .normalize import normalize
+from .retrieval.compress import index_context_spans, resolve_span_item
 from .retrieval.context import _targeted_context
-from .span.scoring import _label as _span_label, score
+from .span.index import SpanIndex
+from .span.scoring import score
 from .span.selection import _score_span_compiled, compile_field, find_span
 from .tables import _table_items
 from .types import validate_fields
@@ -39,6 +41,18 @@ SYSTEM = ("You are a precise document reader. Extract the requested fields. "
           "cost split -> \"All fees shall be split equally between the parties\"; "
           "duration -> \"remains valid for two years after launch\".")
 
+SYSTEM_COMPACT = (
+    "You are a precise document reader. Extract the requested fields. "
+    "DOCUMENT blocks are labeled [S#] or [T#]. "
+    "For each field answered by DOCUMENT: cite the exact label as \"sid\": \"S4\" "
+    "(or \"sids\": [\"S12\", \"S15\"] if multi-part) instead of copying long text, "
+    "AND return \"v\": the concise exact answer (date, name, region, dollar figure, "
+    "or short requested value; omit \"v\" ONLY when quoting the entire cited [S#] "
+    "passage is the answer). Optionally add \"a\"/\"z\" (2-4 start/end words) "
+    "to slice part of one long span. Never guess or return page_number; "
+    "return null if DOCUMENT does not answer a field."
+)
+
 _NULL_SENTINELS = frozenset({
     "null", "none", "n/a", "na", "not applicable", "not stated",
     "not mentioned", "not specified", "not provided", "not available",
@@ -52,10 +66,8 @@ _NULL_PREFIXES = (
 
 
 def _is_null_sentinel(value: str | None) -> bool:
-    if not value:
-        return False
-    low = value.strip().strip(".!\"'").lower()
-    return low in _NULL_SENTINELS or any(low.startswith(p) for p in _NULL_PREFIXES)
+    low = (value or "").strip().strip(".!\"'").lower()
+    return bool(low) and (low in _NULL_SENTINELS or any(low.startswith(p) for p in _NULL_PREFIXES))
 
 
 def _span_confidence(
@@ -67,28 +79,19 @@ def _span_confidence(
 ) -> Literal["high", "low"]:
     """Classify a local span hit as high vs low confidence without domain words."""
     mset = set(mechs or ())
-    if "value_first" not in mset:
-        return "high"
-    if {"match_first", "resolve", "headings", "couple"} & mset:
-        return "high"
-    if raw_score >= 70.0:
+    if "value_first" not in mset or {"match_first", "resolve", "headings", "couple"} & mset or raw_score >= 70.0:
         return "high"
     v_low = (verbatim or "").lower()
     if len(v_low) > 320:
         return "low"
-    win = v_low
     val_low = (value or "").strip().lower()
-    if val_low:
-        idx = v_low.find(val_low)
-        if idx >= 0:
-            win = v_low[max(0, idx - 85):min(len(v_low), idx + len(val_low) + 85)]
-    if raw_score >= TUNE["span_threshold"]:
+    idx = v_low.find(val_low) if val_low else -1
+    win = v_low[max(0, idx - 85):min(len(v_low), idx + len(val_low) + 85)] if idx >= 0 else v_low
+    if raw_score >= local.TUNE["span_threshold"]:
         prefixes = _anchor_prefixes(field.get("anchors")) - _anchor_prefixes(field.get("anchor_exclude"))
         if not prefixes or any(w[:5] in prefixes for w in _WORD5_RE.findall(win)):
             return "high"
-    if any(" " in a and a.lower() in win for a in (field.get("anchors") or ())):
-        return "high"
-    return "low"
+    return "high" if any(" " in a and a.lower() in win for a in (field.get("anchors") or ())) else "low"
 
 
 def _schema_hint(fields: list[dict]) -> str:
@@ -99,27 +102,53 @@ def _schema_hint(fields: list[dict]) -> str:
             'value, or omit value to default to the quote)')
 
 
+def _schema_hint_compact(fields: list[dict]) -> str:
+    names = ", ".join(f["name"] for f in fields)
+    return ('{"<field>": {"sid": "S1", "v": "concise exact answer"} | null}  '
+            f'fields: {names}  '
+            '(always cite [S#]/[T#] sid instead of verbatim; always set v for names/dates/amounts/phrases)')
+
+
 def query(doc: Document, fields: list[dict], pdf_data: bytes | None = None,
           deep: bool | None = None, *,
           min_confidence: Literal["low", "high"] = "low",
-          escalate_low: bool = True) -> dict:
+          escalate_low: bool = True,
+          compact: bool = False,
+          coverage: Literal["fast", "full"] = "fast",
+          max_cost_usd: float | None = None,
+          max_workers: int = 12,
+          invariants: Sequence | None = None,
+          reconcile: bool = False) -> dict:
     """Run extraction. local/pii spans offline, LLM only for missing or low-confidence fields.
 
     deep=None (default) is auto: the small tier fills gaps and the big tier
     escalates failures whenever a key is present; without a key the call is
     pure keyless. Pass deep=False to force keyless (no model calls even with
     a key present), deep=True to force it.
-    min_confidence="high" abstains on low-confidence local hits instead of
-    shipping them. When deep=True and escalate_low=True, low-confidence local
-    hits escalate to retrieval + llm-small without overriding high hits.
+    coverage="fast" (default) preserves targeted 12k retrieval; coverage="full"
+    runs overlapping Map-Filter-Reduce over 100% of readable pages with an
+    auditable CoverageLedger and fail-closed max_cost_usd breaker.
     """
     if min_confidence not in ("low", "high"):
         raise ValueError(f"invalid min_confidence {min_confidence!r}; expected 'low' or 'high'")
-    if deep is None:
-        deep = has_key()
+    if coverage not in ("fast", "full"):
+        raise ValueError(f"invalid coverage {coverage!r}; expected 'fast' or 'full'")
+    if max_cost_usd is not None and (isinstance(max_cost_usd, bool) or not isinstance(max_cost_usd, (int, float)) or max_cost_usd < 0):
+        raise ValueError(f"invalid max_cost_usd {max_cost_usd!r}; expected non-negative float or None")
+    deep = has_key() if deep is None else deep
     validate_fields(fields)
+    from .coverage import INSPECTED_DEEP, SCREENED_DETERMINISTIC, build_initial_ledger, run_full_coverage_pass
+
+    if coverage == "full" and doc.format == "PDF" and doc.__dict__.get("_lazy_pdf_bytes"):
+        _materialize_lazy_pdf(doc, [p.number for p in doc.pages])
+    ledger = build_initial_ledger(doc, mode=coverage, max_cost_usd=max_cost_usd)
+
     results: dict[str, dict] = {}
     _offline_pass(doc, fields, results)
+    keyless = any(f.get("strategy", "llm") != "llm" for f in fields)
+    if keyless and coverage == "full" and not (doc.format == "PDF" and doc.__dict__.get("_lazy_pdf_bytes")):
+        ledger.mark_pages(ledger.readable_pages, SCREENED_DETERMINISTIC)
+
     low_backups: dict[str, dict] = {}
     llm_fields: list[dict] = []
     for f in fields:
@@ -130,37 +159,97 @@ def query(doc: Document, fields: list[dict], pdf_data: bytes | None = None,
         elif deep and escalate_low and results[name].get("confidence") == "low":
             low_backups[name] = results.pop(name)
             llm_fields.append(f)
-    _llm_pass(doc, llm_fields, results, dry=(deep is False))
-    for name, backup in low_backups.items():
-        if not results.get(name, {}).get("grounded"):
-            if min_confidence == "low":
-                results[name] = backup
-            else:
-                results[name] = {
-                    "value": None, "grounded": False,
-                    "source": results.get(name, {}).get("source", backup.get("source", "local")),
-                    "confidence": "none",
-                    "note": "abstained: low-confidence candidate unconfirmed by LLM",
-                }
-    if min_confidence == "high":
+
+    g_full = None
+    if coverage != "full" or not deep:
+        _llm_pass(doc, llm_fields, results, dry=(deep is False), compact=compact)
+    else:
+        from .layout.graph import _canon_bare, _canon_nid, build_graph
+        from .layout.tree import find_node_for_span
+
+        g_full = build_graph(doc)
+        ledger.external_gaps = [g.to_dict() for g in g_full.external_gaps]
         for f in fields:
             name = f["name"]
             r = results.get(name)
-            if isinstance(r, dict) and r.get("confidence") == "low":
-                results[name] = {
-                    "value": None, "grounded": False,
-                    "source": r.get("source", "local"),
-                    "confidence": "none",
-                    "note": "abstained: confidence 'low' below min_confidence='high'",
-                }
-    _backfill(fields, results)
-    return finalize(doc, results, pdf_data)
+            if not r or not r.get("grounded") or f.get("strategy", "llm") == "llm":
+                continue
+            nodes = find_node_for_span(g_full.tree, r.get("verbatim") or "")
+            has_ov = any(
+                g_full.incoming_overrides.get(_canon_nid(n.id))
+                or g_full.incoming_overrides.get(_canon_bare(n.id))
+                for n in nodes
+            )
+            if has_ov and name not in low_backups:
+                low_backups[name] = results.pop(name)
+                llm_fields.append(f)
+        if llm_fields:
+            run_full_coverage_pass(
+                doc,
+                llm_fields,
+                results,
+                ledger,
+                chat_fn=chat,
+                ground_fn=_ground_claim,
+                should_escalate_fn=_should_escalate_big,
+                field_line_fn=_field_line,
+                system_prompt=SYSTEM,
+                schema_hint_fn=_schema_hint,
+                system_compact=SYSTEM_COMPACT,
+                schema_hint_compact_fn=_schema_hint_compact,
+                big_model=os.getenv("MODEL_BIG", DEFAULT_BIG_MODEL),
+                max_cost_usd=max_cost_usd,
+                max_workers=max_workers,
+                compact=compact,
+                reconcile=reconcile,
+                graph=g_full,
+            )
+    if coverage == "fast":
+        # Lightweight page bookkeeping for coverage="fast" (zero extra scans)
+        fast_pages = {r["page_number"] for r in results.values()
+                      if isinstance(r, dict) and r.get("grounded") and isinstance(r.get("page_number"), int)}
+        if fast_pages:
+            ledger.mark_pages(sorted(fast_pages), INSPECTED_DEEP if deep else SCREENED_DETERMINISTIC)
+
+    for name, backup in low_backups.items():
+        if results.get(name, {}).get("grounded"):
+            continue
+        if min_confidence == "low" or backup.get("confidence") == "high":
+            results[name] = backup
+        else:
+            results[name] = _abstain_entry(
+                results.get(name, {}).get("source", backup.get("source", "local")),
+                "abstained: low-confidence candidate unconfirmed by LLM")
+    if min_confidence == "high":
+        for f in fields:
+            r = results.get(f["name"])
+            if not (isinstance(r, dict) and r.get("confidence") == "low"):
+                continue
+            results[f["name"]] = _abstain_entry(
+                r.get("source", "local"), "abstained: confidence 'low' below min_confidence='high'")
+    for f in fields:
+        name = f["name"]
+        if name not in results:
+            strat = f.get("strategy", "llm")
+            note = "no local match; needs LLM (deep=true or key)" if strat == "llm" else "no match at any tier"
+            results[name] = _abstain_entry(strat, note)
+        r = results[name]
+        if isinstance(r, dict) and (r.get("value") is None or not r.get("grounded")):
+            r["abstain_kind"] = ledger.classify_abstention(f, deep=bool(deep))
+    results["_coverage"] = ledger
+    out = finalize(doc, results, pdf_data)
+    from .verify import verify_result
+    return verify_result(out, doc, fields, invariants=invariants or (), reconcile=reconcile, graph=g_full)
 
 
 def _materialize_lazy_pdf(doc: Document, page_numbers) -> None:
-    if doc.format == "PDF" and doc.__dict__.get("_lazy_pdf_bytes"):
-        from .ingest.pdf import materialize_pages
-        materialize_pages(doc, page_numbers)
+    from .ingest.pdf import materialize_pages
+    materialize_pages(doc, page_numbers)
+
+
+def _check_reorder_lazy_pages(doc: Document, page_numbers) -> bool:
+    from .ingest.pdf import check_reorder_lazy_pages
+    return check_reorder_lazy_pages(doc, page_numbers)
 
 
 def _lazy_candidate_pages(doc: Document, fields: list[dict], limit: int = 12) -> set[int]:
@@ -193,47 +282,32 @@ def _offline_pass(doc: Document, fields: list[dict], results: dict, *, _allow_re
     pending: list[dict] = []
     kv_siblings = {a.lower() for x in fields if x.get("strategy") == "kv" for a in (x.get("anchors") or ())}
     offline_names: list[str] = []
+    sec_index: dict | None = None
+    sec_stops: list[dict] | None = None
     for f in fields:
         strategy = f.get("strategy", "llm")
-        if strategy != "llm" or f.get("escalate_miss", True):
-            pass
         if strategy in ("kv", "pii", "local", "table"):
             offline_names.append(f["name"])
         if strategy == "kv":
             kv = find_kv(doc, f, sibling_anchors=kv_siblings)
-            if kv:
-                tpage = [doc.pages[kv["page_number"] - 1]] if 1 <= kv["page_number"] <= len(doc.pages) else doc.pages
-                lines = kv.get("lines") or []
-                if len(lines) > 1:
-                    hits = [grounding.locate(ln, tpage) for ln in lines]
-                    if all(hits):
-                        entry = {
-                            "value": kv["value"],
-                            "verbatim": kv["verbatim"],
-                            "page_number": kv["page_number"],
-                            "snippet": hits[0].get("snippet", lines[0]),
-                            "bbox": kv["bbox"],
-                            "grounded": True,
-                            "source": "kv",
-                            "confidence": kv.get("confidence", "high"),
-                            "_spans": lines,
-                        }
-                        results[f["name"]] = entry
-                else:
-                    hit = grounding.locate(kv["verbatim"], tpage)
-                    if hit:
-                        results[f["name"]] = {
-                            "value": kv["value"],
-                            "verbatim": kv["verbatim"],
-                            "page_number": hit["page_number"],
-                            "snippet": hit.get("snippet", kv["verbatim"]),
-                            "bbox": kv["bbox"],
-                            "grounded": True,
-                            "source": "kv",
-                            "confidence": kv.get("confidence", "high"),
-                        }
-            continue
-        if strategy == "pii" and f.get("pattern"):
+            if not kv:
+                continue
+            tpage = [doc.pages[kv["page_number"] - 1]] if 1 <= kv["page_number"] <= len(doc.pages) else doc.pages
+            lines = kv.get("lines") or []
+            multi = [grounding.locate(ln, tpage) for ln in lines] if len(lines) > 1 else []
+            if multi and all(multi):
+                pno, snip, spans = kv["page_number"], multi[0].get("snippet", lines[0]), lines
+            else:
+                hit = grounding.locate(kv["verbatim"], tpage)
+                if not hit:
+                    continue
+                pno, snip, spans = hit["page_number"], hit.get("snippet", kv["verbatim"]), None
+            results[f["name"]] = {"value": kv["value"], "verbatim": kv["verbatim"], "page_number": pno,
+                                  "snippet": snip, "bbox": kv["bbox"], "grounded": True,
+                                  "source": "kv", "confidence": kv.get("confidence", "high")}
+            if spans:
+                results[f["name"]]["_spans"] = spans
+        elif strategy == "pii" and f.get("pattern"):
             claimed = [m for other in (f.get("exclude_fields") or ())
                        for m in (results.get(other, {}).get("matches") or [])]
             matches = []
@@ -250,19 +324,16 @@ def _offline_pass(doc: Document, fields: list[dict], results: dict, *, _allow_re
                                       "verbatim": matches[0], **first,
                                       "grounded": True, "source": "pii",
                                       "confidence": "high"}
-            continue
-        if strategy == "local" and f.get("section"):
-            stops = [x for x in fields if x.get("section")] or None
-            span = find_section(doc.body_text, f, stop_fields=stops, scorer=score)
-            value = None
-            if span:
-                value = normalize(f.get("normalize"), span, f.get("strip"),
-                                                        alternates=f.get("normalize_alt"), clean=f.get("clean"))
+        elif strategy == "local" and f.get("section"):
+            if sec_stops is None:
+                sec_stops = [x for x in fields if x.get("section")] or None
+            if sec_index is None:
+                sec_index = prepare_section_index(doc.body_text)
+            span = find_section(doc.body_text, f, stop_fields=sec_stops, scorer=score, scan_index=sec_index)
+            value = _normalize_span(f, span) if span else None
             if value is None and f.get("fallback"):
                 span = f["fallback"](doc.body_text)
-                if span:
-                    value = normalize(f.get("normalize"), span, f.get("strip"),
-                                                            alternates=f.get("normalize_alt"), clean=f.get("clean"))
+                value = _normalize_span(f, span) if span else None
             if span:
                 lines = [ln.strip() for ln in span.splitlines() if ln.strip()]
                 hit = (grounding.locate(span, doc.pages)
@@ -274,8 +345,7 @@ def _offline_pass(doc: Document, fields: list[dict], results: dict, *, _allow_re
                 if len(lines) > 1:
                     entry["_spans"] = lines
                 results[f["name"]] = entry
-            continue
-        if strategy == "table":
+        elif strategy == "table":
             items = _table_items(doc, f)
             if items:
                 first = grounding.locate(items[0]["verbatim"], doc.pages) or {}
@@ -283,29 +353,17 @@ def _offline_pass(doc: Document, fields: list[dict], results: dict, *, _allow_re
                                       **first, "grounded": True, "source": "table",
                                       "confidence": "high",
                                       "bboxes": [b for it in items for b in it["bboxes"]]}
-            continue
-        if strategy == "local":
+        elif strategy == "local":
             pending.append(f)
 
     _assign_spans(doc, pending, results)
     if _allow_remat and doc.format == "PDF" and doc.__dict__.get("_lazy_pdf_bytes"):
-        hit_pages = {
-            r["page_number"]
-            for name in offline_names
-            for r in (results.get(name),)
-            if isinstance(r, dict) and isinstance(r.get("page_number"), int)
-        }
-        if hit_pages:
-            before = {
-                pno: doc.pages[pno - 1].text
-                for pno in hit_pages
-                if 1 <= pno <= len(doc.pages)
-            }
-            _materialize_lazy_pdf(doc, hit_pages)
-            if any(doc.pages[pno - 1].text != old for pno, old in before.items()):
-                for name in offline_names:
-                    results.pop(name, None)
-                _offline_pass(doc, fields, results, _allow_remat=False)
+        hit_pages = {r["page_number"] for name in offline_names for r in (results.get(name),)
+                     if isinstance(r, dict) and isinstance(r.get("page_number"), int)}
+        if hit_pages and _check_reorder_lazy_pages(doc, hit_pages):
+            for name in offline_names:
+                results.pop(name, None)
+            _offline_pass(doc, fields, results, _allow_remat=False)
 
 
 def _anchor_prefixes(anchors: list[str] | None) -> set[str]:
@@ -328,26 +386,32 @@ def _is_anchored(verbatim: str | None, field: dict, mechanisms) -> bool:
     at threshold, a headings/couple boost, or a shared anchor stem-prefix.
     """
     mechs = set(mechanisms or [])
-    if "headings" in mechs or "couple" in mechs:
+    if ({"headings", "couple"} & mechs or "value_first" not in mechs
+            or score(verbatim or "", field.get("anchors", [])) >= local.TUNE["span_threshold"]):
         return True
-    if "value_first" not in mechs:
-        return True  # claimed on anchors alone (match_first path)
-    if score(verbatim or "", field.get("anchors", [])) >= TUNE["span_threshold"]:
-        return True
-    prefixes = _anchor_prefixes(field.get("anchors"))
     # Pack-declared stop stems prevent false stem collisions across sibling fields.
-    prefixes -= _anchor_prefixes(field.get("anchor_exclude"))
-    words = _WORD5_RE.findall((verbatim or "").lower())
-    return any(w[:5] in prefixes for w in words)
+    prefixes = _anchor_prefixes(field.get("anchors")) - _anchor_prefixes(field.get("anchor_exclude"))
+    return any(w[:5] in prefixes for w in _WORD5_RE.findall((verbatim or "").lower()))
 
+def _normalize_span(f: dict, span: str) -> str | None:
+    return normalize(f.get("normalize"), span, f.get("strip"),
+                     alternates=f.get("normalize_alt"), clean=f.get("clean"))
+
+
+def _store_local(results: dict, name: str, value: str, span: str, doc: Document, source: str,
+                 confidence: str, extra: dict, mechs: list) -> None:
+    hit = (grounding.locate(span, doc.pages)
+           or grounding.locate(span.splitlines()[0], doc.pages, context=span)
+           or {})
+    results[name] = {"value": value, "verbatim": span.strip(), **hit, "grounded": True,
+                     "source": source, **extra, "confidence": confidence, "_mechanisms": mechs}
 
 def _assign_spans(doc: Document, pending: list[dict], results: dict) -> None:
     """Global best-assignment: highest score claims each span first."""
     if not pending:
         return
     body = doc.body_text
-    cands: list[str] | None = None
-    cands_label_low: list[str] | None = None
+    span_index: SpanIndex | None = None
     norm_cache: dict[tuple[str, int], bool] = {}
     compiled = {f["name"]: compile_field(f) for f in pending}
     field_by_name = {f["name"]: f for f in pending}
@@ -360,35 +424,41 @@ def _assign_spans(doc: Document, pending: list[dict], results: dict) -> None:
             best = find_span(body, f.get("anchors", []),
                              f.get("normalize"), reject=f.get("reject"))
             if best:
-                v0 = normalize(f.get("normalize"), best, f.get("strip"),
-                               alternates=f.get("normalize_alt"), clean=f.get("clean"))
+                v0 = _normalize_span(f, best)
                 rej_re = cf["reject_re"]
                 if v0 is not None and not (rej_re and rej_re.search(v0)):
-                    scored.append((TUNE["match_first_score"], 99 if ranked else 0,
+                    scored.append((local.TUNE["match_first_score"], 99 if ranked else 0,
                                    100.0 if ranked else 0.0, f["name"], best, {"match_first"}, 100.0))
             continue
-        if cands is None:
-            cands = local.candidates(body)
-            cands_label_low = [_span_label(sp).lower() for sp in cands]
+        if span_index is None:
+            span_index = SpanIndex(local.candidates(body))
         rej_span_re = cf["reject_span_re"]
-        thresh = TUNE["span_threshold"]
-        for span_idx, span in enumerate(cands):
-            if rej_span_re and rej_span_re.search(span):
-                continue  # known trap span: skip before scoring
+        thresh = local.TUNE["span_threshold"]
+        cand_idxs, vf_set, couple_set, trig_set = span_index.candidate_flags(cf, thresh)
+        c_list = span_index.cands
+        l_list = span_index.labels_low
+        s_list = span_index.spans_low
+        has_couple = bool(cf["couple_res"])
+        has_trig = bool(cf["trig_res"])
+        for span_idx in cand_idxs:
+            span = c_list[span_idx]
             s, mechs, raw = _score_span_compiled(
                 span, cf, norm_cache, span_idx,
-                label_low=cands_label_low[span_idx],
+                label_low=l_list[span_idx],
+                span_low=s_list[span_idx],
                 min_threshold=thresh,
                 need_low_raw=ranked,
+                check_vf=(span_idx in vf_set),
+                check_couple=(has_couple and span_idx in couple_set),
+                check_trig=(has_trig and span_idx in trig_set),
             )
             if s > thresh:
+                if rej_span_re and rej_span_re.search(span):
+                    continue  # known trap span: skip before appending
                 # Tiebreak by anchor-stem hits, then raw affinity when tie_break="anchor".
-                hits = 0
-                raw_score = 0.0
-                if ranked:
-                    words = _WORD5_RE.findall(span.lower())
-                    hits = sum(1 for w in words if w[:5] in prefixes)
-                    raw_score = raw
+                words = _WORD5_RE.findall(span.lower()) if ranked else ()
+                hits = sum(1 for w in words if w[:5] in prefixes)
+                raw_score = raw if ranked else 0.0
                 scored.append((s, hits, raw_score, f["name"], span, mechs, raw))
     # Stable on (score, anchor hits, raw) only: ties keep candidate (document)
     # order instead of reverse-lexicographic span text, which systematically
@@ -400,23 +470,14 @@ def _assign_spans(doc: Document, pending: list[dict], results: dict) -> None:
             continue
         f = field_by_name[name]
         cf = compiled[name]
-        value = normalize(f.get("normalize"), span,
-                          f.get("strip"),
-                          alternates=f.get("normalize_alt"),
-                          clean=f.get("clean"))
+        value = _normalize_span(f, span)
         if value is None and f.get("resolve"):
             # pronominal reference ("laws thereof"): search backward from
             # the span for the field's own pattern; cite both spans.
             value = local.resolve_reference(body, span, f)
             if value is not None:
-                hit = (grounding.locate(span, doc.pages)
-                       or grounding.locate(span.splitlines()[0], doc.pages, context=span)
-                       or {})
-                results[name] = {"value": value, "verbatim": span.strip(),
-                                 **hit, "grounded": True, "source": "local",
-                                 "resolved_reference": True,
-                                 "confidence": "high",
-                                 "_mechanisms": ["resolve", *sorted(mechs)]}
+                _store_local(results, name, value, span, doc, "local", "high",
+                             {"resolved_reference": True}, ["resolve", *sorted(mechs)])
                 claimed_values.add(value)
             continue
         if value is None:
@@ -426,13 +487,8 @@ def _assign_spans(doc: Document, pending: list[dict], results: dict) -> None:
             continue  # known trap shape (year range as phone): skip span
         if value in claimed_values and not f.get("share_value"):
             continue  # same value already claimed by a higher scorer
-        hit = (grounding.locate(span, doc.pages)
-               or grounding.locate(span.splitlines()[0], doc.pages, context=span)
-               or {})
-        results[name] = {"value": value, "verbatim": span.strip(),
-                         **hit, "grounded": True, "source": "local",
-                         "confidence": _span_confidence(span, f, mechs, raw, value=value),
-                         "_mechanisms": sorted(mechs)}
+        _store_local(results, name, value, span, doc, "local",
+                     _span_confidence(span, f, mechs, raw, value=value), {}, sorted(mechs))
         claimed_values.add(value)
     for f in pending:
         # Pack-supplied compute hook: derives values from document/sibling state.
@@ -447,41 +503,61 @@ def _assign_spans(doc: Document, pending: list[dict], results: dict) -> None:
         else:
             value, span = got
             comp_conf = "high"
-        hit = (grounding.locate(span, doc.pages)
-               or grounding.locate(span.splitlines()[0], doc.pages, context=span)
-               or {})
-        results[f["name"]] = {"value": value, "verbatim": span.strip(),
-                             **hit, "grounded": True, "source": "local",
-                             "computed": True, "confidence": comp_conf,
-                             "_mechanisms": ["compute"]}
+        _store_local(results, f["name"], value, span, doc, "local", comp_conf,
+                     {"computed": True}, ["compute"])
 
 
-def _llm_pass(doc: Document, llm_fields: list[dict], results: dict, dry: bool = False) -> None:
-    """Small model first; escalate flagged fields that miss or unground. dry=True records stats and abstains without any model call."""
+def _is_uncertain_llm_claim(f: dict, res: dict) -> bool:
+    """Detect grounded small-tier claims that remain derived or ambiguous."""
+    if not res.get("grounded") or res.get("confidence") == "low" or res.get("_retried"):
+        return True
+    norm_pat = f.get("normalize")
+    if norm_pat:
+        val = str(res.get("value") or "").strip()
+        verb = str(res.get("verbatim") or "").strip()
+        if val and verb:
+            val_ws = " ".join(val.lower().split())
+            verb_ws = " ".join(verb.lower().split())
+            if val_ws not in verb_ws:
+                return True
+            try:
+                matches = {
+                    " ".join((m if isinstance(m, str) else " ".join(m)).lower().split())
+                    for m in _re.findall(norm_pat, verb, _re.IGNORECASE)
+                } - {""}
+                if len(matches) >= 2:
+                    return True
+            except Exception:
+                pass
+    return False
+
+
+def _should_escalate_big(f: dict, res: dict, field_stats: dict) -> bool:
+    """Surgical big-tier gate: escalate only when retrieval evidence exists."""
+    esc = f.get("escalate")
+    if not esc:
+        return False
+    min_score = float(f.get("escalate_min_score", 1.0))
+    if not field_stats.get("has_evidence") or float(field_stats.get("best_score", 0.0)) < min_score:
+        return False
+    if not res.get("grounded"):
+        return True
+    return esc == "uncertain" and _is_uncertain_llm_claim(f, res)
+
+
+def _llm_pass(doc: Document, llm_fields: list[dict], results: dict, dry: bool = False, compact: bool = False) -> None:
+    """Small model first; surgically escalate evidence-backed misses/uncertain claims."""
     if not llm_fields:
-        return  # keyless local-only; _backfill writes the honest notes
-    _run_lm_pass(doc, llm_fields, results, model=None, dry=dry)
+        return  # keyless local-only; per-field notes written in query
+    _run_lm_pass(doc, llm_fields, results, model=None, dry=dry, compact=compact)
     if dry:
         return  # no escalation without model calls
-    big_fields = [f for f in llm_fields if f.get("escalate")
-                  and not results.get(f["name"], {}).get("grounded")]
-    if big_fields:
-        big_model = os.getenv("MODEL_BIG", DEFAULT_BIG_MODEL)
-        if big_model:
-            _run_lm_pass(doc, big_fields, results, model=big_model, tier="big")
-
-
-def _backfill(fields: list[dict], results: dict) -> None:
-    """Every declared field appears in output; unmatched get honest notes."""
-    for f in fields:
-        if f["name"] not in results:
-            if f.get("strategy", "llm") == "llm":
-                note = "no local match; needs LLM (deep=true or key)"
-            else:
-                note = "no match at any tier"
-            results[f["name"]] = {"value": None, "grounded": False,
-                                  "source": f.get("strategy", "llm"),
-                                  "confidence": "none", "note": note}
+    fields_stats = (results.get("_retrieval") or {}).get("fields", {})
+    big_fields = [f for f in llm_fields
+                  if _should_escalate_big(f, results.get(f["name"], {}), fields_stats.get(f["name"], {}))]
+    big_model = os.getenv("MODEL_BIG", DEFAULT_BIG_MODEL)
+    if big_fields and big_model:
+        _run_lm_pass(doc, big_fields, results, model=big_model, tier="big", compact=compact)
 
 
 def _normalize_claim(f: dict, value: str, verbatim: str) -> str | None:
@@ -498,8 +574,7 @@ def _normalize_claim(f: dict, value: str, verbatim: str) -> str | None:
         if not span:
             continue
         try:
-            out = normalize(f.get("normalize"), span, f.get("strip"),
-                            alternates=f.get("normalize_alt"), clean=f.get("clean"))
+            out = _normalize_span(f, span)
         except Exception:
             continue
         if out is not None:
@@ -546,8 +621,7 @@ def _ground_claim(doc: Document, f: dict, item: dict) -> dict | None:
             grounded.append(s)
             first_hit = first_hit or hit
             continue
-        parts = [p.strip() for p in _SPLIT_RE.split(s) if p.strip()]
-        parts = [p for p in parts if len(p.split()) >= 4]
+        parts = [p for p in (x.strip() for x in _SPLIT_RE.split(s)) if p and len(p.split()) >= 4]
         if len(parts) >= 2:
             for p in parts:  # keep each verified segment, drop drifted ones
                 ph = grounding.locate(p, doc.pages, exact=True, ocr_tolerant=True)
@@ -557,14 +631,12 @@ def _ground_claim(doc: Document, f: dict, item: dict) -> dict | None:
     if not grounded:
         return None
     verbatim = grounded[0] if len(grounded) == 1 else " ; ".join(grounded)
-    if not value:
-        value = verbatim
+    value = value or verbatim
     cleaned = _normalize_claim(f, value, verbatim)
-    if f.get("normalize") and f.get("value_first"):
-        if cleaned is None:
-            return None
-        if f.get("reject") and _re.search(f["reject"], cleaned, _re.IGNORECASE):
-            return None
+    if f.get("normalize") and f.get("value_first") and (
+        cleaned is None or (f.get("reject") and _re.search(f["reject"], cleaned, _re.IGNORECASE))
+    ):
+        return None
     out = {"value": cleaned if cleaned is not None else value,
            "verbatim": verbatim, **first_hit, "grounded": True, "confidence": "high"}
     if len(grounded) > 1:
@@ -575,17 +647,24 @@ def _field_line(f: dict, verbose: bool = True) -> str:
     line = f"- {f['name']}: {f.get('hint', '')}"
     if verbose and f.get("multi"):
         n = f.get("spans")
-        if n:
-            line += (f" [multi-part answer: return EXACTLY {n} verbatim quotes "
-                     "as a list, one per required sentence]")
-        else:
-            line += (" [multi-part answer: return EACH required sentence as a "
-                     "separate verbatim list item]")
+        line += " [multi-part answer: return " + (
+            f"EXACTLY {n} verbatim quotes as a list, one per required sentence]" if n
+            else "EACH required sentence as a separate verbatim list item]")
     return line
 
+def _prompt_parts(context: str, fields: list[dict], compact: bool) -> tuple:
+    if compact:
+        ctx_prompt, span_map = index_context_spans(context)
+        return ctx_prompt, span_map, SYSTEM_COMPACT, _schema_hint_compact(fields)
+    return context, {}, SYSTEM, _schema_hint(fields)
+
+
+def _abstain_entry(source: str, note: str) -> dict:
+    return {"value": None, "grounded": False, "source": source, "confidence": "none", "note": note}
 
 def _run_lm_pass(doc: Document, llm_fields: list[dict], results: dict,
-                 model: str | None = None, tier: str = "small", dry: bool = False) -> None:
+                 model: str | None = None, tier: str = "small", dry: bool = False,
+                 compact: bool = False) -> None:
     """LLM pass over fields; ground each claim locally. Mutates results.
 
     Pass 1 covers every field; one micro-retry (small tier) re-asks whatever
@@ -594,36 +673,32 @@ def _run_lm_pass(doc: Document, llm_fields: list[dict], results: dict,
     """
     if dry:  # keyless mode: abstain honestly, never call the model
         for f in llm_fields:
-            results.setdefault(f["name"], {"value": None, "grounded": False,
-                                           "source": f.get("strategy", "llm"),
-                                           "confidence": "none",
-                                           "note": "keyless (deep=False): abstained without model call"})
+            results.setdefault(f["name"], _abstain_entry(
+                f.get("strategy", "llm"), "keyless (deep=False): abstained without model call"))
         return
     chunk = list(llm_fields)
     raw_all: dict = {}
     merged: dict = {}
+    ext_gaps: list[dict] = []
     budgets = [f.get("context_budget") for f in chunk]
-    ctx_budget = (
-        min(12000, sum(budgets))
-        if (budgets and all(isinstance(b, int) and not isinstance(b, bool) and b > 0 for b in budgets))
-        else 12000
-    )
+    ctx_budget = 12000
+    if budgets and all(isinstance(b, int) and not isinstance(b, bool) and b > 0 for b in budgets):
+        ctx_budget = min(12000, sum(budgets))
     if chunk:
         _materialize_lazy_pdf(doc, _lazy_candidate_pages(doc, chunk))
-        context, stats = _targeted_context(doc, chunk, scorer=score, radius=300,
-                                           clean=None, snap=len(chunk) > 1,
-                                           budget=ctx_budget, fair=True)
-        merged.update(stats.get("fields", {}))
+        context, cstats = _targeted_context(doc, chunk, scorer=score, radius=300, clean=None,
+                                            snap=len(chunk) > 1, budget=ctx_budget, fair=True)
+        merged.update(cstats.get("fields", {}))
+        ext_gaps = list(cstats.get("external_gaps") or [])
+        ctx_prompt, span_map, sys_prompt, hint = _prompt_parts(context, chunk, compact)
         user = "FIELDS:\n" + "\n".join(_field_line(f, False) for f in chunk)
-        user += "\n\nDOCUMENT:\n" + context
+        user += "\n\nDOCUMENT:\n" + ctx_prompt
         try:
-            raw = chat(SYSTEM, user[:100_000], _schema_hint(chunk), model=model)
+            raw = chat(sys_prompt, user[:100_000], hint, model=model)
         except LMError as e:
             for f in chunk:  # keyless: report honestly instead of dropping
-                results.setdefault(f["name"], {"value": None, "grounded": False,
-                                               "source": f.get("strategy", "llm"),
-                                               "confidence": "none",
-                                               "note": str(e)})
+                results.setdefault(f["name"], _abstain_entry(
+                    f.get("strategy", "llm"), str(e)))
             raw = {}
         if not isinstance(raw, dict):
             raw = {}
@@ -632,36 +707,37 @@ def _run_lm_pass(doc: Document, llm_fields: list[dict], results: dict,
             item = raw.get(f["name"], {})
             if not isinstance(item, dict):
                 item = {}
-            res = _ground_claim(doc, f, item)
-            if res:
-                res["source"] = f"llm-{tier}"
-                results[f["name"]] = res
-            else:
-                # Unverified guesses never ship as values: grounded or null.
-                # The model's verbatim stays for audit; verdicts and downstream
-                # consumers only ever see verified claims.
-                if tier == "big" and results.get(f["name"], {}).get("grounded"):
-                    continue  # big never clobbers a verified answer with a guess
-                results[f["name"]] = {"value": None,
-                                      "verbatim": item.get("verbatim"),
-                                      "grounded": False, "source": f"llm-{tier}",
-                                      "confidence": "none",
-                                      "note": "unverified model output nulled",
-                                      "page_number": item.get("page_number")}
+            resolved_item = resolve_span_item(item, span_map) if (compact and span_map) else item
+            res = _ground_claim(doc, f, resolved_item)
+            if not res:  # unverified guesses never ship as values: grounded or null
+                if tier != "big" or not results.get(f["name"], {}).get("grounded"):
+                    results[f["name"]] = {"value": None,
+                                          "verbatim": resolved_item.get("verbatim") or item.get("verbatim"),
+                                          "grounded": False, "source": f"llm-{tier}",
+                                          "confidence": "none",
+                                          "note": "unverified model output nulled",
+                                          "page_number": item.get("page_number")}
+                continue
+            res["source"] = f"llm-{tier}"
+            results[f["name"]] = res
     stats = {"fields": merged}
+    if ext_gaps:
+        stats["external_gaps"] = ext_gaps
     if tier == "small":
         _micro_retry(doc, llm_fields, results, raw_all, stats, None, model,
-                     budget=min(8000, ctx_budget), cap=16)
+                     budget=min(8000, ctx_budget), cap=16, compact=compact)
     prev = results.get("_retrieval")
     if isinstance(prev, dict) and isinstance(prev.get("fields"), dict):
         prev["fields"].update(merged)
+        if ext_gaps:
+            prev["external_gaps"] = ext_gaps
     else:
         results["_retrieval"] = stats
 
 
 def _micro_retry(doc: Document, llm_fields: list[dict], results: dict,
                  raw: dict, stats: dict, clean, model: str | None,
-                 budget: int = 6000, cap: int = 12) -> None:
+                 budget: int = 6000, cap: int = 12, compact: bool = False) -> None:
     """One compact follow-up for fields that failed to ground in pass 1.
 
     Multi-span partials re-ask for the rest; fair round-robin context
@@ -671,12 +747,10 @@ def _micro_retry(doc: Document, llm_fields: list[dict], results: dict,
     missed = []
     for f in llm_fields:
         res = results.get(f["name"], {})
-        if res.get("grounded"):
-            # Multi-part fields need 2+ atomic spans; a single grounded span
-            # cannot cover a multi-sentence truth, so re-ask for the rest.
-            spans = res.get("_spans")
-            if not (f.get("multi") and (not spans or len(spans) < 2)):
-                continue
+        # Multi-part fields need 2+ atomic spans; a single grounded span
+        # cannot cover a multi-sentence truth, so re-ask for the rest.
+        if res.get("grounded") and not (f.get("multi") and len(res.get("_spans") or []) < 2):
+            continue
         if f.get("nullable"):
             continue  # N/A-expectation field: an honest null stands, never retried
         name = f["name"]
@@ -684,14 +758,13 @@ def _micro_retry(doc: Document, llm_fields: list[dict], results: dict,
             # Do not re-prompt an explicit pass-1 abstention (no value and no verbatim).
             item1 = raw.get(name) if isinstance(raw, dict) else None
             if isinstance(item1, dict):
-                v1 = item1.get("value")
-                vb1 = item1.get("verbatim")
+                v1 = item1.get("value") if "value" in item1 else item1.get("v")
                 has_v = isinstance(v1, str) and bool(v1.strip()) and not _is_null_sentinel(v1)
-                has_vb = bool(_verbatim_spans(item1))
+                has_vb = bool(_verbatim_spans(item1) or item1.get("sid") or item1.get("sids"))
                 if not has_v and not has_vb:
                     continue
-            elif len(llm_fields) == 1 and item1 is None:
-                continue  # single-field pass returned null/empty abstention
+            elif name in raw and item1 is None:
+                continue  # explicit null/empty abstention
         st = fields_stats.get(name, {})
         if st.get("head") or (not st.get("sent") and not st.get("covered")):
             continue  # head-only or nowhere in context: retry adds nothing
@@ -703,12 +776,13 @@ def _micro_retry(doc: Document, llm_fields: list[dict], results: dict,
         return
     context, _ = _targeted_context(doc, missed, scorer=score, radius=300,
                                    clean=clean, snap=True, budget=budget, fair=True)
-    user = ("FIELDS (for each field directly answered by DOCUMENT, quote exact "
-            "substrings as a verbatim list; return null if DOCUMENT does not answer it):\n"
+    ctx_prompt, span_map2, sys_prompt, hint = _prompt_parts(context, missed, compact)
+    user = ("FIELDS (for each field directly answered by DOCUMENT, return exact "
+            "span citations; return null if DOCUMENT does not answer it):\n"
             + "\n".join(_field_line(f) for f in missed)
-            + "\n\nDOCUMENT:\n" + context)
+            + "\n\nDOCUMENT:\n" + ctx_prompt)
     try:
-            raw2 = chat(SYSTEM, user[:100_000], _schema_hint(missed), model=model)
+        raw2 = chat(sys_prompt, user[:100_000], hint, model=model)
     except LMError:
         return
     if not isinstance(raw2, dict):
@@ -717,37 +791,51 @@ def _micro_retry(doc: Document, llm_fields: list[dict], results: dict,
         item = raw2.get(f["name"], {})
         if not isinstance(item, dict):
             continue
-        res = _ground_claim(doc, f, item)
+        resolved_item = resolve_span_item(item, span_map2) if (compact and span_map2) else item
+        res = _ground_claim(doc, f, resolved_item)
         if res:
             res["source"] = "llm-small"
+            res["_retried"] = True
             results[f["name"]] = res
 
 
 def finalize(doc: Document, results: dict, pdf_data: bytes | None) -> dict:
     """Attach bboxes for PDF hits. PII gets bboxes for every match (redaction-ready)."""
     if pdf_data and doc.format == "PDF":
-        for name, r in results.items():
-            if not (r.get("grounded") and r.get("page_number")):
-                continue
+        need = [r for r in results.values() if isinstance(r, dict) and r.get("grounded") and r.get("page_number")
+                and ((r.get("source") == "pii" and r.get("matches")) or (r.get("verbatim") and not r.get("bbox")))]
+        if need:
+            fitz_doc = None
             try:
-                if r.get("source") == "pii" and r.get("matches"):
-                    boxes = []
-                    for m in r["matches"]:
-                        hit = grounding.locate(m, doc.pages, ocr_tolerant=True)
-                        if hit:
-                            boxes.extend(highlight.find_bboxes(
-                                pdf_data, hit["page_number"], m))
-                    r["bboxes"] = boxes
-                elif r.get("verbatim") and not r.get("bbox"):
-                    boxes = highlight.find_bboxes(
-                        pdf_data, r["page_number"], r["verbatim"])
-                    if not boxes and r.get("_spans"):
-                        boxes = highlight.find_bboxes(
-                            pdf_data, r["page_number"], r["_spans"][0])
-                    r["bbox"] = boxes
+                import fitz
+                fitz_doc = fitz.open(stream=io.BytesIO(pdf_data), filetype="pdf")
+                for r in need:
+                    try:
+                        if r.get("source") == "pii" and r.get("matches"):
+                            boxes = []
+                            for m in r["matches"]:
+                                hit = grounding.locate(m, doc.pages, ocr_tolerant=True)
+                                if hit:
+                                    boxes.extend(highlight.find_bboxes_on_doc(
+                                        fitz_doc, hit["page_number"], m))
+                            r["bboxes"] = boxes
+                        elif r.get("verbatim") and not r.get("bbox"):
+                            boxes = highlight.find_bboxes_on_doc(
+                                fitz_doc, r["page_number"], r["verbatim"])
+                            if not boxes and r.get("_spans"):
+                                boxes = highlight.find_bboxes_on_doc(
+                                    fitz_doc, r["page_number"], r["_spans"][0])
+                            r["bbox"] = boxes
+                    except Exception:
+                        pass
             except Exception:
                 pass
+            finally:
+                if fitz_doc is not None:
+                    fitz_doc.close()
     for r in results.values():
+        if isinstance(r, dict):
+            r.pop("_retried", None)
         if not (isinstance(r, dict) and r.get("grounded") and r.get("verbatim")):
             continue
         if isinstance(r.get("value"), list):
@@ -762,18 +850,18 @@ def finalize(doc: Document, results: dict, pdf_data: bytes | None) -> dict:
                 r["confidence"] = "none"
                 note = "finalize: verbatim span not found in pages"
                 r["note"] = f"{r.get('note', '')}; {note}" if r.get("note") else note
+            elif len(spans) >= 2:
+                r["spans"] = list(spans)
             continue
         pno = r.get("page_number")
-        page_hit = (
-            isinstance(pno, int)
-            and 1 <= pno <= len(doc.pages)
-            and grounding.locate(r["verbatim"], [doc.pages[pno - 1]], exact=use_exact, ocr_tolerant=True)
-        )
+        page_hit = (isinstance(pno, int) and 1 <= pno <= len(doc.pages)
+                    and grounding.locate(r["verbatim"], [doc.pages[pno - 1]], exact=use_exact, ocr_tolerant=True))
         if not (page_hit or grounding.locate(r["verbatim"], doc.pages, exact=use_exact, ocr_tolerant=True)):
             r["grounded"] = False  # invariant: no location, no grounding claim
             r["confidence"] = "none"
             note = "finalize: verbatim not found in pages"
             r["note"] = f"{r.get('note', '')}; {note}" if r.get("note") else note
+    debug: dict = {}
     for name, r in results.items():
         if name == "_retrieval" or not isinstance(r, dict):
             continue
@@ -783,18 +871,15 @@ def finalize(doc: Document, results: dict, pdf_data: bytes | None) -> dict:
                 r["confidence"] = "none"
         else:
             r.setdefault("confidence", "high")
+        if "_mechanisms" in r:
+            debug[name] = sorted(r.pop("_mechanisms"))
     grounded = sum(1 for r in results.values() if isinstance(r, dict) and r.get("grounded"))
     stats = results.pop("_retrieval", None)
-    debug = {}
-    for name in list(results.keys()):
-        r = results[name]
-        if isinstance(r, dict) and "_mechanisms" in r:
-            debug[name] = sorted(r.pop("_mechanisms"))
+    cov_ledger = results.pop("_coverage", None)
     meta: dict = {"format": doc.format, "pages": len(doc.pages),
                   "grounding_rate": f"{grounded}/{len(results)}"}
-    bl = doc.boilerplate_lines
-    if bl:
-        meta["boilerplate_removed"] = len(bl)
+    if doc.boilerplate_lines:
+        meta["boilerplate_removed"] = len(doc.boilerplate_lines)
     try:
         from . import costs as _costs
         meta["cost"] = _costs.total()
@@ -802,6 +887,12 @@ def finalize(doc: Document, results: dict, pdf_data: bytes | None) -> dict:
         pass
     if stats:
         meta["retrieval"] = stats
+        if stats.get("external_gaps"):
+            meta["external_gaps"] = stats["external_gaps"]
+    if cov_ledger is not None:
+        meta["coverage"] = cov_ledger.as_dict()
+        if cov_ledger.external_gaps and "external_gaps" not in meta:
+            meta["external_gaps"] = cov_ledger.external_gaps
     if debug and os.getenv("QLERIC_DEBUG"):
         meta["debug"] = {"mechanisms": debug}
     return {"fields": results, "meta": meta}

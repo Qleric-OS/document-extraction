@@ -20,7 +20,7 @@ from qleric.documents import Document, Page
 from qleric.types import validate_fields
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-MECH_DIRS = ["layout", "retrieval", "tables", "span", "normalize", "compile"]
+MECH_DIRS = ["layout", "retrieval", "tables", "span", "normalize", "compile", "verify"]
 MECH_FILES = [
     ROOT / "qleric" / "resolve.py",
     ROOT / "qleric" / "core.py",

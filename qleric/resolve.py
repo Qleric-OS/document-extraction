@@ -17,6 +17,7 @@ from qleric import grounding, query
 from qleric.documents import Document, Page
 from qleric.layout.sentences import _sentences
 from qleric.layout.tree import build_tree, find_node_for_span
+from qleric.normalize.canonical import _canon_scalar, _clause_figures
 from qleric.types import validate_fields
 
 _DATED = _re.compile(r"(?im)^\s*dated\s+.+")
@@ -60,44 +61,6 @@ _SEC_PREFIX_STRIP_RE = _re.compile(
     r"^(?:part|chapter|article|art\.?|section|sec\.?|clause|item|appendix|schedule|exhibit|paragraph|para\.?|rule|§+)\s*(?:no\.?\s*)?"
 )
 
-# Canonical scalar normalization for contradiction detection (Slice 7.3)
-_MONTH_MAP = {
-    "jan": 1, "january": 1, "feb": 2, "february": 2, "mar": 3, "march": 3,
-    "apr": 4, "april": 4, "may": 5, "jun": 6, "june": 6, "jul": 7, "july": 7,
-    "aug": 8, "august": 8, "sep": 9, "sept": 9, "september": 9,
-    "oct": 10, "october": 10, "nov": 11, "november": 11, "dec": 12, "december": 12,
-}
-_WORD_NUMS = {
-    "zero": 0, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6,
-    "seven": 7, "eight": 8, "nine": 9, "ten": 10, "eleven": 11, "twelve": 12,
-    "thirteen": 13, "fourteen": 14, "fifteen": 15, "sixteen": 16, "seventeen": 17,
-    "eighteen": 18, "nineteen": 19, "twenty": 20, "thirty": 30, "forty": 40,
-    "fifty": 50, "sixty": 60, "seventy": 70, "eighty": 80, "ninety": 90,
-}
-_UNIT_DAYS = {"day": 1.0, "week": 7.0, "month": 30.0, "year": 365.0}
-_MONEY_SCALAR_RE = _re.compile(
-    r"^\s*\$\s*([\d,]+(?:\.\d+)?)(?:\s*(thousand|million|billion|[MBK]))?\s*$", _re.I
-)
-_PCT_SCALAR_RE = _re.compile(r"^\s*([\d,]+(?:\.\d+)?)\s*(?:%|percent)\s*$", _re.I)
-_DUR_SCALAR_RE = _re.compile(
-    r"^\s*(?:([a-z]+)\s*\(\s*(\d+)\s*\)|(\d+)|([a-z]+))\s+(day|week|month|year)s?\s*$", _re.I
-)
-_DATE_ISO_RE = _re.compile(r"^\s*((?:19|20)\d{2})-(\d{1,2})-(\d{1,2})\s*$")
-_DATE_MDY_RE = _re.compile(r"^\s*(\d{1,2})[/\-](\d{1,2})[/\-](\d{2,4})\s*$")
-_DATE_MON_RE = _re.compile(
-    r"^\s*(?:(\d{1,2})(?:st|nd|rd|th)?\s+(?:day\s+of\s+)?([A-Za-z]+)\.?\s*,?\s*(\d{4})|"
-    r"([A-Za-z]+)\.?\s+(\d{1,2})(?:st|nd|rd|th)?\s*,?\s*(\d{4}))\s*$",
-    _re.I,
-)
-_NUM_UNIT_RE = _re.compile(r"^\s*([\d,]+(?:\.\d+)?)\s+([A-Za-z][A-Za-z /\-]{1,40})\s*$")
-_STR_STOP = frozenset({"the", "of", "state", "commonwealth", "province", "republic"})
-
-_INLINE_MONEY_RE = _re.compile(r"\$\s*([\d,]+(?:\.\d+)?)(?:\s*(thousand|million|billion))?", _re.I)
-_INLINE_PCT_RE = _re.compile(r"\b(\d+(?:\.\d+)?)\s*(?:%|percent)\b", _re.I)
-_INLINE_DUR_RE = _re.compile(
-    r"\b(?:(?:[a-z]+\s*\(\s*(\d+)\s*\)|(\d+)|(" + "|".join(_WORD_NUMS) + r"))\s+(day|week|month|year)s?)\b",
-    _re.I,
-)
 
 # Clause polarity cues (domain-free, zero DOMAIN_WORDS)
 _DOUBLE_NEG_RE = _re.compile(
@@ -142,18 +105,11 @@ def _extract_section_patches(text: str) -> list[dict]:
         full_s = match.group(1).strip()
         body = match.group(match.lastindex or 2).strip()
         # Trim trailing Signature / Dated block from captured replacement body
-        body_lines = []
-        for ln in body.splitlines():
-            if _DATED.match(ln):
-                break
-            body_lines.append(ln)
-        body = "\n".join(body_lines).strip()
-        if is_imp:
-            m_id = _re.search(rf"(?i)\b(?:Replace|Revise|Substitute)\s+{_SEC_REF}", full_s)
-            tid = m_id.group(1) if m_id else ""
-        else:
-            m_id = _SEC_ID_EXTRACT_RE.match(full_s)
-            tid = m_id.group(1) if m_id else ""
+        cut = next((k for k, ln in enumerate(body.splitlines()) if _DATED.match(ln)), None)
+        body = "\n".join(body.splitlines()[:cut]).strip()
+        m_id = (_re.search(rf"(?i)\b(?:Replace|Revise|Substitute)\s+{_SEC_REF}", full_s) if is_imp
+                else _SEC_ID_EXTRACT_RE.match(full_s))
+        tid = m_id.group(1) if m_id else ""
         if not tid:
             return
         seen_spans.append(match.span())
@@ -213,80 +169,6 @@ def _locate_verbatim(verb: str, doc) -> dict | None:
     return None
 
 
-def _canon_scalar(val: str) -> tuple[str, object]:
-    """Canonicalize short scalar values (money, date, duration, percent, unit, text) domain-freely."""
-    s = " ".join((val or "").strip().split())
-    if not s:
-        return ("str", "")
-
-    m = _MONEY_SCALAR_RE.match(s)
-    if m:
-        num = float(m.group(1).replace(",", ""))
-        sc = (m.group(2) or "").lower()
-        mult = {"thousand": 1e3, "k": 1e3, "million": 1e6, "m": 1e6, "billion": 1e9, "b": 1e9}.get(sc, 1.0)
-        return ("money", round(num * mult, 2))
-
-    m = _PCT_SCALAR_RE.match(s)
-    if m:
-        return ("pct", round(float(m.group(1).replace(",", "")), 4))
-
-    m = _DUR_SCALAR_RE.match(s.lower())
-    if m:
-        raw_n = m.group(2) or m.group(3)
-        if raw_n:
-            n = float(raw_n)
-        else:
-            wn = (m.group(1) or m.group(4) or "").lower()
-            n = float(_WORD_NUMS.get(wn, -1))
-        if n >= 0:
-            return ("dur", round(n * _UNIT_DAYS[m.group(5).lower()], 2))
-
-    m = _DATE_ISO_RE.match(s)
-    if m:
-        return ("date", (int(m.group(1)), int(m.group(2)), int(m.group(3))))
-    m = _DATE_MDY_RE.match(s)
-    if m:
-        a, b, y = int(m.group(1)), int(m.group(2)), int(m.group(3))
-        if y < 100:
-            y += 2000 if y < 70 else 1900
-        if a > 12 and b <= 12:
-            return ("date", (y, b, a))
-        return ("date", (y, a, b))
-    m = _DATE_MON_RE.match(s)
-    if m:
-        if m.group(1):
-            d, mon, y = int(m.group(1)), _MONTH_MAP.get(m.group(2).lower()), int(m.group(3))
-        else:
-            mon, d, y = _MONTH_MAP.get(m.group(4).lower()), int(m.group(5)), int(m.group(6))
-        if mon:
-            return ("date", (y, mon, d))
-
-    m = _NUM_UNIT_RE.match(s)
-    if m:
-        return ("num_unit", (round(float(m.group(1).replace(",", "")), 4), m.group(2).lower().strip(".")))
-
-    toks = [w for w in _re.sub(r"[^a-z0-9 ]+", " ", s.lower()).split() if w not in _STR_STOP]
-    return ("str", " ".join(toks) if toks else s.lower())
-
-
-def _clause_figures(text: str) -> dict[str, set]:
-    money: set[float] = set()
-    for m in _INLINE_MONEY_RE.finditer(text or ""):
-        num = float(m.group(1).replace(",", ""))
-        mult = {"thousand": 1e3, "million": 1e6, "billion": 1e9}.get((m.group(2) or "").lower(), 1.0)
-        money.add(round(num * mult, 2))
-    pct = {round(float(m.group(1)), 4) for m in _INLINE_PCT_RE.finditer(text or "")}
-    dur: set[float] = set()
-    for m in _INLINE_DUR_RE.finditer(text or ""):
-        if m.group(1) or m.group(2):
-            n = float(m.group(1) or m.group(2))
-        else:
-            n = float(_WORD_NUMS.get((m.group(3) or "").lower(), -1))
-        if n >= 0:
-            dur.add(round(n * _UNIT_DAYS[m.group(4).lower()], 2))
-    return {"money": money, "pct": pct, "dur": dur}
-
-
 def _clause_polarity(text: str) -> int:
     """Return -1 (prohibitive/restrictive), +1 (permissive/inclusive), or 0 (neutral)."""
     s = " ".join((text or "").split())
@@ -323,12 +205,10 @@ def _claims_conflict(c1: dict, c2: dict, *, is_section: bool = False, canonicali
     if short1 and short2:
         k1 = _canon_scalar(v1)
         k2 = _canon_scalar(v2)
+        if k1 == k2:
+            return False
         if k1[0] == k2[0]:
-            if k1 == k2:
-                return False
-            if k1[0] == "str":
-                return str(k1[1]) != str(k2[1])
-            return True
+            return True if k1[0] != "str" else str(k1[1]) != str(k2[1])
         if k1[0] != "str" and k2[0] != "str":
             return True
     # Clause-valued comparison: embedded single-figure clash or opposing polarity
@@ -343,10 +223,8 @@ def _claims_conflict(c1: dict, c2: dict, *, is_section: bool = False, canonicali
 
 def _same_event(a: dict, b: dict) -> bool:
     va, vb = a.get("value"), b.get("value")
-    if va is None and vb is None:
-        return a.get("op") == b.get("op") and a.get("target") == b.get("target")
     if va is None or vb is None:
-        return False
+        return va is vb and a.get("op") == b.get("op") and a.get("target") == b.get("target")
     return _same(str(va), str(vb))
 
 
@@ -406,10 +284,7 @@ def _section_chunks(doc: Document) -> list[str]:
         expanded: list[str] = []
         for ch in chunks:
             paras = [p.strip() for p in _re.split(r"\n\s*\n+", ch) if len(p.strip()) >= 15]
-            if len(paras) >= 2:
-                expanded.extend(paras)
-            else:
-                expanded.append(ch)
+            expanded.extend(paras if len(paras) >= 2 else [ch])
         return expanded
     # Check visual paragraph gaps on p.blocks when tree has < 2 nodes
     vis_paras: list[str] = []
@@ -441,6 +316,78 @@ def _section_chunks(doc: Document) -> list[str]:
     return sents if len(sents) >= 2 else [full]
 
 
+_NLI_SYSTEM = (
+    "You are a strict logical-consistency judge. Given a TOPIC and two excerpts "
+    "(A and B) from co-equal documents:\n"
+    "1) If TOPIC states a proposition or rule, classify whether A affirms ('yes'), "
+    "negates/forbids ('no'), or does not decide ('unclear') THAT EXACT proposition "
+    "— ignore secondary details such as differing day counts, notice windows, or "
+    "procedures when both excerpts take the same side on TOPIC. Do the same for B.\n"
+    "2) Return verdict='contradiction' ONLY if one excerpt is 'yes' and the other is "
+    "'no' on TOPIC, OR (when TOPIC is a general label rather than a proposition) A and "
+    "B directly impose mutually exclusive rules on TOPIC. Otherwise return 'consistent'.\n"
+    'Return JSON: {"a": "yes"|"no"|"unclear", "b": "yes"|"no"|"unclear", '
+    '"verdict": "contradiction"|"consistent"}.'
+)
+
+
+def _llm_nli_comparator(topic: str, text_a: str, text_b: str, *, model: str | None = None) -> str:
+    """Pairwise semantic consistency check over already-grounded spans."""
+    try:
+        from .lm import LMError, chat
+    except Exception:
+        return "consistent"
+    user = f"TOPIC: {topic}\n\nEXCERPT A:\n{text_a[:2500]}\n\nEXCERPT B:\n{text_b[:2500]}"
+    try:
+        out = chat(
+            _NLI_SYSTEM,
+            user,
+            '{"a": "yes"|"no"|"unclear", "b": "yes"|"no"|"unclear", "verdict": "contradiction"|"consistent"}',
+            model=model,
+            max_completion=512,
+        )
+    except (LMError, Exception):
+        return "consistent"
+    sa = str((out or {}).get("a") or "").strip().lower()
+    sb = str((out or {}).get("b") or "").strip().lower()
+    if sa in ("yes", "no") and sb in ("yes", "no"):
+        return "contradiction" if sa != sb else "consistent"
+    verdict = str((out or {}).get("verdict") or "").strip().lower()
+    if verdict.startswith(("contradict", "conflict")):
+        return "contradiction"
+    return "consistent"
+
+
+def _co_equal_docs(ca: dict, cb: dict) -> bool:
+    if ca["doc"] == cb["doc"]:
+        return True
+    ra = ca["role"] or "peer"
+    rb = cb["role"] or "peer"
+    if ra.startswith("amend") and rb.startswith("amend"):
+        return not ca["dated"] and not cb["dated"]
+    if not ra.startswith("amend") and not rb.startswith("amend"):
+        return True
+    return False
+
+
+def _exact_cand_span(joined: str, group: list[dict], doc: Document) -> str | None:
+    if joined and grounding.locate(joined, doc.pages, exact=True):
+        return joined
+    for c in sorted(group, key=lambda x: len(x.get("verbatim") or ""), reverse=True):
+        vb = c.get("verbatim") or ""
+        if vb and grounding.locate(vb, doc.pages, exact=True):
+            return vb
+        lines = [ln.strip() for ln in vb.splitlines() if len(ln.strip()) >= 12]
+        if lines and all(grounding.locate(ln, doc.pages, exact=True) for ln in lines):
+            return max(lines, key=len)
+    return None
+
+
+def _contra_out(alts: list, note: str, mechs: list) -> dict:
+    return {"value": None, "grounded": False, "abstained": True, "contradiction": True,
+            "chain": [], "alternatives": alts, "superseded": [], "note": note, "mechanisms": mechs}
+
+
 def detect_contradictions(
     docs: list,
     field: dict,
@@ -448,6 +395,9 @@ def detect_contradictions(
     *,
     canonicalize=None,
     polarity=None,
+    comparator=None,
+    deep: bool = False,
+    model: str | None = None,
 ) -> dict:
     """Detect co-equal intra-doc or cross-doc contradictions across high-confidence grounded claims."""
     validate_fields([field])
@@ -531,37 +481,70 @@ def detect_contradictions(
     for idx_a in range(len(cands)):
         for idx_b in range(idx_a + 1, len(cands)):
             ca, cb = cands[idx_a], cands[idx_b]
-            co_equal = False
-            if ca["doc"] == cb["doc"]:
-                co_equal = True
-            else:
-                ra = ca["role"] or "peer"
-                rb = cb["role"] or "peer"
-                if ra.startswith("amend") and rb.startswith("amend"):
-                    co_equal = not ca["dated"] and not cb["dated"]
-                elif not ra.startswith("amend") and not rb.startswith("amend"):
-                    co_equal = True
-                elif ra == "base" and rb.startswith("amend"):
-                    co_equal = False  # revision supersedes base by role order
-            if not co_equal:
+            if not _co_equal_docs(ca, cb):
                 continue
             if _claims_conflict(ca, cb, is_section=bool(field.get("section")), canonicalize=canonicalize, polarity=polarity):
-                return {
-                    "value": None,
-                    "grounded": False,
-                    "abstained": True,
-                    "contradiction": True,
-                    "chain": [],
-                    "alternatives": [
-                        {"doc": ca["doc"], "value": ca["value"],
-                         "verbatim": ca["verbatim"], "page_number": ca["page_number"]},
-                        {"doc": cb["doc"], "value": cb["value"],
-                         "verbatim": cb["verbatim"], "page_number": cb["page_number"]},
-                    ],
-                    "superseded": [],
-                    "note": "conflicting grounded claims: abstained",
-                    "mechanisms": ["contradiction-abstain"],
-                }
+                return _contra_out(
+                    [{"doc": ca["doc"], "value": ca["value"], "verbatim": ca["verbatim"], "page_number": ca["page_number"]},
+                     {"doc": cb["doc"], "value": cb["value"], "verbatim": cb["verbatim"], "page_number": cb["page_number"]}],
+                    "conflicting grounded claims: abstained", ["contradiction-abstain"])
+
+    if comparator is not None or deep:
+        cmp_fn = comparator or (lambda topic, a, b: _llm_nli_comparator(topic, a, b, model=model))
+        topic = str(field.get("hint") or field.get("name") or "").strip()
+
+        def _is_contra(verdict) -> bool:
+            return verdict is True or (
+                isinstance(verdict, str) and verdict.strip().lower().startswith(("contradict", "conflict")))
+
+        def _skip_semantic(va: str, vb: str, is_sec: bool) -> bool:
+            return _same(va, vb) or ((not is_sec) and len(va) <= 64 and "\n" not in va
+                                     and len(vb) <= 64 and "\n" not in vb and _canon_scalar(va) == _canon_scalar(vb))
+
+        if len(docs) >= 2:
+            by_doc: dict[int, list[dict]] = {}
+            for c in cands:
+                by_doc.setdefault(c["doc"], []).append(c)
+            doc_ids = sorted(by_doc.keys())
+            for ia in range(len(doc_ids)):
+                for ib in range(ia + 1, len(doc_ids)):
+                    ga = by_doc[doc_ids[ia]]
+                    gb = by_doc[doc_ids[ib]]
+                    if not _co_equal_docs(ga[0], gb[0]):
+                        continue
+                    ja = "\n".join(c["verbatim"] for c in ga)
+                    jb = "\n".join(c["verbatim"] for c in gb)
+                    if _skip_semantic(ja, jb, bool(field.get("section"))):
+                        continue
+                    exa = _exact_cand_span(ja, ga, docs[ga[0]["doc"]])
+                    exb = _exact_cand_span(jb, gb, docs[gb[0]["doc"]])
+                    if not exa or not exb:
+                        continue
+                    if _is_contra(cmp_fn(topic, ja, jb)):
+                        return _contra_out(
+                            [{"doc": ga[0]["doc"], "value": exa, "verbatim": exa, "page_number": ga[0]["page_number"]},
+                             {"doc": gb[0]["doc"], "value": exb, "verbatim": exb, "page_number": gb[0]["page_number"]}],
+                            "conflicting grounded claims (semantic): abstained", ["contradiction-abstain", "semantic-nli"])
+        else:
+            seen_pairs = 0
+            for idx_a in range(len(cands)):
+                for idx_b in range(idx_a + 1, len(cands)):
+                    if seen_pairs >= 10:
+                        break
+                    ca, cb = cands[idx_a], cands[idx_b]
+                    if _skip_semantic(ca["verbatim"], cb["verbatim"], bool(field.get("section"))):
+                        continue
+                    if not (
+                        grounding.locate(ca["verbatim"], docs[ca["doc"]].pages, exact=True)
+                        and grounding.locate(cb["verbatim"], docs[cb["doc"]].pages, exact=True)
+                    ):
+                        continue
+                    seen_pairs += 1
+                    if _is_contra(cmp_fn(topic, ca["verbatim"], cb["verbatim"])):
+                        return _contra_out(
+                            [{"doc": ca["doc"], "value": ca["value"], "verbatim": ca["verbatim"], "page_number": ca["page_number"]},
+                             {"doc": cb["doc"], "value": cb["value"], "verbatim": cb["verbatim"], "page_number": cb["page_number"]}],
+                            "conflicting grounded claims (semantic): abstained", ["contradiction-abstain", "semantic-nli"])
 
     last = cands[-1] if cands else None
     return {
@@ -581,6 +564,8 @@ def resolve(
     date_fields: list[dict] | None = None,
     *,
     detect_contradictions: bool = False,
+    comparator=None,
+    deep: bool = False,
 ) -> dict:
     """Resolve the operative value for `field` across `docs` in order.
 
@@ -605,14 +590,8 @@ def resolve(
     qfields = [field] + date_fields
     starts: list[str | None] = []
     hits: list[dict] = []
-    trees: dict[int, object] = {}
     active_sec_ids: set[str] = set()
     active_sec_heading = ""
-
-    def _get_tree(idx: int):
-        if idx not in trees:
-            trees[idx] = build_tree(docs[idx])
-        return trees[idx]
 
     for i, doc in enumerate(docs):
         res = query(doc, qfields, None, deep=False)
@@ -650,13 +629,10 @@ def resolve(
                             "computed": bool(got.get("computed")),
                             "mechanisms": list(got.get("_mechanisms", [])),
                         })
-                        sec_nodes = find_node_for_span(_get_tree(i), verb)
+                        sec_nodes = find_node_for_span(build_tree(docs[i]), verb)
                         if sec_nodes:
                             active_sec_ids = {_canon_sec_id(n.id) for n in sec_nodes}
                             active_sec_heading = sec_nodes[0].title
-                        elif i == 0:
-                            active_sec_ids = set()
-                            active_sec_heading = ""
         if direct_ok or i == 0 or not (roles[i] or "").startswith("amend"):
             continue
 
@@ -739,14 +715,23 @@ def resolve(
     hits = deduped
 
     if detect_contradictions:
-        cd = globals()["detect_contradictions"](docs, field, roles=roles)
+        cd = globals()["detect_contradictions"](
+            docs, field, roles=roles, comparator=comparator, deep=deep
+        )
         if cd.get("contradiction"):
             return cd
 
     if not hits:
         computed = comp.compute_cross_doc(texts, starts, roles) if has_cross_fn else None
         if computed:
-            return _computed_result(computed, docs)
+            value, cites = computed
+            if not all(grounding.locate(c["verbatim"], docs[c["doc"]].pages) for c in cites):
+                return {"value": None, "grounded": False, "chain": [],
+                        "superseded": [], "note": "computed but uncitable"}
+            chain = [{"doc": c["doc"], "verbatim": c["verbatim"]} for c in cites]
+            return {"value": value, "grounded": True, "chain": chain,
+                    "superseded": [], "note": "computed across docs",
+                    "computed": True, "mechanisms": ["operative-computed"]}
         return {"value": None, "grounded": False, "chain": [],
                 "superseded": [], "note": "no grounded value in any doc"}
 
@@ -826,14 +811,3 @@ def resolve(
     if operative.get("computed") or operative.get("delta"):
         res_out["computed"] = True
     return res_out
-
-
-def _computed_result(computed, docs: list) -> dict:
-    value, cites = computed
-    if not all(grounding.locate(c["verbatim"], docs[c["doc"]].pages) for c in cites):
-        return {"value": None, "grounded": False, "chain": [],
-                "superseded": [], "note": "computed but uncitable"}
-    chain = [{"doc": c["doc"], "verbatim": c["verbatim"]} for c in cites]
-    return {"value": value, "grounded": True, "chain": chain,
-            "superseded": [], "note": "computed across docs",
-            "computed": True, "mechanisms": ["operative-computed"]}
