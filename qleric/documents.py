@@ -9,7 +9,8 @@ from .ingest import (Document, EncryptedPDF, ImagePlacement, IngestError, LowQua
 from .ingest.api import parse
 from .ingest.docx import parse_docx
 from .ingest.pdf import parse_pdf
+from .ingest.types import doc_cache_key
 
 __all__ = ["Document", "EncryptedPDF", "ImagePlacement", "IngestError",
            "LowQualityScan", "NoTextLayer", "Page", "PageImages", "Provenance",
-           "Table", "TextBlock", "parse", "parse_docx", "parse_pdf"]
+           "Table", "TextBlock", "doc_cache_key", "parse", "parse_docx", "parse_pdf"]

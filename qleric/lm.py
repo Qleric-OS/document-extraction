@@ -11,6 +11,9 @@ from __future__ import annotations
 
 import json
 import os
+import random
+import time
+import urllib.error
 import urllib.request
 
 
@@ -97,10 +100,43 @@ def _strip_fences(text: str) -> str:
     return t.strip()
 
 
+# Bounded transient retry (v1.0 closing): 1 initial attempt + 3 backoff retries.
+# Sleeps are the bounded resource; the stripped-payload fallback still gets one shot.
+_MAX_RETRIES = 3
+_RETRY_DELAYS = (0.5, 1.5, 3.5)
+_RETRY_JITTER = 0.2
+_MAX_RETRY_AFTER_S = 10.0
+_TRANSIENT_CODES = frozenset({429, 500, 502, 503, 504})
+
+
+def _is_transient(err: BaseException) -> bool:
+    """Retryable iff transient HTTP status or socket/read timeout (fail-fast otherwise)."""
+    if isinstance(err, urllib.error.HTTPError):
+        return err.code in _TRANSIENT_CODES
+    if isinstance(err, TimeoutError):  # socket.timeout aliases TimeoutError since 3.3
+        return True
+    return isinstance(err, urllib.error.URLError) and isinstance(err.reason, TimeoutError)
+
+
+def _retry_after_s(err: BaseException) -> float:
+    """Honored Retry-After seconds, clamped to [0, _MAX_RETRY_AFTER_S]."""
+    headers = getattr(err, "headers", getattr(err, "hdrs", None))
+    if headers is None:
+        return 0.0
+    try:
+        return min(max(float(headers.get("Retry-After", "")), 0.0), _MAX_RETRY_AFTER_S)
+    except (TypeError, ValueError):
+        return 0.0
+
+
 def chat(system: str, user: str, schema_hint: str = '{"fields": {}}',
          model: str | None = None, timeout: int = 120,
          max_completion: int | None = None) -> dict:
-    """Call the configured model, return parsed JSON. Raises LMError on failure."""
+    """Call the configured model, return parsed JSON. Raises LMError on failure.
+
+    Transient 429/5xx + socket/read timeouts retry 3x with backoff; client/auth
+    and JSON errors fail fast. Failed attempts never touch costs.LEDGER.
+    """
     base_url, api_key, resolved = _config(model)
     if not api_key:
         raise LMError("No API key: set API_KEY (or OPENAI_API_KEY / ANTHROPIC_API_KEY).")
@@ -121,16 +157,29 @@ def chat(system: str, user: str, schema_hint: str = '{"fields": {}}',
     if "reasoning_effort" in payload:
         variants.append({k: v for k, v in payload.items() if k != "reasoning_effort"})
     body, err = None, None
+    backoff = 0  # transient retries consumed; shared across payload variants
     for attempt in variants:
         if attempt is not payload:
             req = urllib.request.Request(url, data=json.dumps(attempt).encode(),
                                          headers=headers, method="POST")
-        try:
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
-                body = json.loads(resp.read().decode())
+        while body is None:
+            try:
+                with urllib.request.urlopen(req, timeout=timeout) as resp:
+                    raw = resp.read()
+            except Exception as e:
+                err = e
+                if backoff >= _MAX_RETRIES or not _is_transient(e):
+                    break
+                delay = _RETRY_DELAYS[backoff] * random.uniform(1.0 - _RETRY_JITTER, 1.0 + _RETRY_JITTER)
+                backoff += 1
+                time.sleep(max(delay, _retry_after_s(e)))
+            else:
+                try:
+                    body = json.loads(raw.decode())
+                except Exception as e:
+                    raise LMError(f"LLM request failed: invalid JSON response: {e}") from e
+        if body is not None:
             break
-        except Exception as e:
-            err = e
     if body is None:
         raise LMError(f"LLM request failed: {err}")
     usage = body.get("usage", {}) if isinstance(body, dict) else {}

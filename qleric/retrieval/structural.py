@@ -111,15 +111,7 @@ def build_section_units(
     tree: SectionNode | None = None,
 ) -> tuple[SectionNode, list[tuple[int, str, str, str, str]]]:
     """Build intact SectionNode retrieval units: ``(page, node_id, display, plain_body, title_low)``."""
-    is_lazy = bool(doc.__dict__.get("_lazy_pdf_bytes"))
-    if tree is not None:
-        stree = tree
-    elif not is_lazy and "_sec_tree_cache" in doc.__dict__:
-        stree = doc.__dict__["_sec_tree_cache"]
-    else:
-        stree = build_tree(doc)
-        if not is_lazy:
-            doc.__dict__["_sec_tree_cache"] = stree
+    stree = tree if tree is not None else build_tree(doc)
     units: list[tuple[int, str, str, str, str]] = []
     for node in iter_nodes(stree):
         if node.level == 0:

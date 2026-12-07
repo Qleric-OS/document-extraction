@@ -5,7 +5,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 import re
 
-from ..ingest.types import Document, TextBlock
+from ..ingest.types import Document, TextBlock, doc_cache_key
 from .reading import order_blocks
 
 
@@ -798,11 +798,26 @@ def _build_from_text(doc: Document) -> SectionNode:
     return root
 
 
-def build_tree(doc: Document) -> SectionNode:
-    """Build a domain-free hierarchical SectionNode tree from spatial blocks or text."""
+def build_tree(doc: Document, *, use_cache: bool = True) -> SectionNode:
+    """Build a domain-free hierarchical SectionNode tree from spatial blocks or text.
+
+    Warm hits return the memoized instance; the key rebuilds whenever page
+    count or total chars change. Shared read-only: no caller mutates the tree.
+    """
+    is_lazy = bool(doc.__dict__.get("_lazy_pdf_bytes"))
+    key = None
+    if use_cache and not is_lazy:
+        key = doc_cache_key(doc)
+        hit = doc.__dict__.get("_sec_tree_cache")
+        if hit is not None and hit[0] == key:
+            return hit[1]
     if any(p.blocks for p in doc.pages if not p.sparse):
-        return _build_from_blocks(doc)
-    return _build_from_text(doc)
+        stree = _build_from_blocks(doc)
+    else:
+        stree = _build_from_text(doc)
+    if key is not None:
+        doc.__dict__["_sec_tree_cache"] = (key, stree)
+    return stree
 
 
 def iter_nodes(root: SectionNode):

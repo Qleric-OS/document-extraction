@@ -69,6 +69,11 @@ class Document:
         return cached
 
 
+def doc_cache_key(doc: Document) -> tuple[int, int]:
+    """Fingerprint for layout caches: page count + total text chars."""
+    return (len(doc.pages), sum(len(p.text or "") for p in doc.pages))
+
+
 def _boilerplate(doc: Document, min_pages: int = 3) -> set[str]:
     """Lines repeated across the doc: headers, footers, filing stamps, watermarks."""
     counts: Counter[str] = Counter()
