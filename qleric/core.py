@@ -118,7 +118,11 @@ def query(doc: Document, fields: list[dict], pdf_data: bytes | None = None,
           max_cost_usd: float | None = None,
           max_workers: int = 12,
           invariants: Sequence | None = None,
-          reconcile: bool = False) -> dict:
+          reconcile: bool = False,
+          visual: bool = False,
+          visual_model: str | None = None,
+          visual_fn=None,
+          max_visual_crops: int = 8) -> dict:
     """Run extraction. local/pii spans offline, LLM only for missing or low-confidence fields.
 
     deep=None (default) is auto: the small tier fills gaps and the big tier
@@ -233,6 +237,11 @@ def query(doc: Document, fields: list[dict], pdf_data: bytes | None = None,
             strat = f.get("strategy", "llm")
             note = "no local match; needs LLM (deep=true or key)" if strat == "llm" else "no match at any tier"
             results[name] = _abstain_entry(strat, note)
+    if visual and pdf_data and doc.format == "PDF":
+        from .visual import maybe_run_visual
+        maybe_run_visual(doc, fields, results, ledger, pdf_data=pdf_data, max_cost_usd=max_cost_usd, visual_model=visual_model, visual_fn=visual_fn, max_visual_crops=max_visual_crops)
+    for f in fields:
+        name = f["name"]
         r = results[name]
         if isinstance(r, dict) and (r.get("value") is None or not r.get("grounded")):
             r["abstain_kind"] = ledger.classify_abstention(f, deep=bool(deep))
@@ -295,13 +304,13 @@ def _offline_pass(doc: Document, fields: list[dict], results: dict, *, _allow_re
             tpage = [doc.pages[kv["page_number"] - 1]] if 1 <= kv["page_number"] <= len(doc.pages) else doc.pages
             lines = kv.get("lines") or []
             multi = [grounding.locate(ln, tpage) for ln in lines] if len(lines) > 1 else []
+            hit = None if (multi and all(multi)) else grounding.locate(kv["verbatim"], tpage)
             if multi and all(multi):
                 pno, snip, spans = kv["page_number"], multi[0].get("snippet", lines[0]), lines
-            else:
-                hit = grounding.locate(kv["verbatim"], tpage)
-                if not hit:
-                    continue
+            elif hit:
                 pno, snip, spans = hit["page_number"], hit.get("snippet", kv["verbatim"]), None
+            else:
+                continue
             results[f["name"]] = {"value": kv["value"], "verbatim": kv["verbatim"], "page_number": pno,
                                   "snippet": snip, "bbox": kv["bbox"], "grounded": True,
                                   "source": "kv", "confidence": kv.get("confidence", "high")}
@@ -313,10 +322,8 @@ def _offline_pass(doc: Document, fields: list[dict], results: dict, *, _allow_re
             matches = []
             for p in doc.pages:
                 for m in _re.finditer(f["pattern"], p.text):
-                    cand = " ".join(m.group(0).split())
-                    if cand in claimed or any(cand in c for c in claimed):
-                        continue
-                    matches.append(cand)
+                    if (cand := " ".join(m.group(0).split())) not in claimed and not any(cand in c for c in claimed):
+                        matches.append(cand)
             if matches:
                 first = grounding.locate(matches[0], doc.pages) or {}
                 results[f["name"]] = {"value": f"{len(matches)} found",
@@ -421,14 +428,11 @@ def _assign_spans(doc: Document, pending: list[dict], results: dict) -> None:
         prefixes = _anchor_prefixes(f.get("anchors")) - _anchor_prefixes(f.get("anchor_exclude"))
         ranked = f.get("tie_break", "doc_order") == "anchor"  # explicit tie-break prior
         if f.get("match_first") and f.get("normalize"):
-            best = find_span(body, f.get("anchors", []),
-                             f.get("normalize"), reject=f.get("reject"))
-            if best:
-                v0 = _normalize_span(f, best)
-                rej_re = cf["reject_re"]
-                if v0 is not None and not (rej_re and rej_re.search(v0)):
-                    scored.append((local.TUNE["match_first_score"], 99 if ranked else 0,
-                                   100.0 if ranked else 0.0, f["name"], best, {"match_first"}, 100.0))
+            best = find_span(body, f.get("anchors", []), f.get("normalize"), reject=f.get("reject"))
+            v0 = _normalize_span(f, best) if best else None
+            if v0 is not None and not (cf["reject_re"] and cf["reject_re"].search(v0)):
+                scored.append((local.TUNE["match_first_score"], 99 if ranked else 0,
+                               100.0 if ranked else 0.0, f["name"], best, {"match_first"}, 100.0))
             continue
         if span_index is None:
             span_index = SpanIndex(local.candidates(body))
@@ -452,14 +456,12 @@ def _assign_spans(doc: Document, pending: list[dict], results: dict) -> None:
                 check_couple=(has_couple and span_idx in couple_set),
                 check_trig=(has_trig and span_idx in trig_set),
             )
-            if s > thresh:
-                if rej_span_re and rej_span_re.search(span):
-                    continue  # known trap span: skip before appending
-                # Tiebreak by anchor-stem hits, then raw affinity when tie_break="anchor".
-                words = _WORD5_RE.findall(span.lower()) if ranked else ()
-                hits = sum(1 for w in words if w[:5] in prefixes)
-                raw_score = raw if ranked else 0.0
-                scored.append((s, hits, raw_score, f["name"], span, mechs, raw))
+            if s <= thresh or (rej_span_re and rej_span_re.search(span)):
+                continue  # known trap span: skip before appending
+            # Tiebreak by anchor-stem hits, then raw affinity when tie_break="anchor".
+            words = _WORD5_RE.findall(span.lower()) if ranked else ()
+            scored.append((s, sum(1 for w in words if w[:5] in prefixes), raw if ranked else 0.0,
+                           f["name"], span, mechs, raw))
     # Stable on (score, anchor hits, raw) only: ties keep candidate (document)
     # order instead of reverse-lexicographic span text, which systematically
     # preferred lowercased spans (noise artifacts) over capitalized ones.
@@ -471,39 +473,28 @@ def _assign_spans(doc: Document, pending: list[dict], results: dict) -> None:
         f = field_by_name[name]
         cf = compiled[name]
         value = _normalize_span(f, span)
-        if value is None and f.get("resolve"):
-            # pronominal reference ("laws thereof"): search backward from
-            # the span for the field's own pattern; cite both spans.
-            value = local.resolve_reference(body, span, f)
-            if value is not None:
-                _store_local(results, name, value, span, doc, "local", "high",
-                             {"resolved_reference": True}, ["resolve", *sorted(mechs)])
-                claimed_values.add(value)
-            continue
         if value is None:
+            if f.get("resolve"):
+                # pronominal reference: search backward for the field's own pattern; cite both spans.
+                value = local.resolve_reference(body, span, f)
+                if value is not None:
+                    _store_local(results, name, value, span, doc, "local", "high",
+                                 {"resolved_reference": True}, ["resolve", *sorted(mechs)])
+                    claimed_values.add(value)
             continue  # anchor matched but no value present (template/placeholder)
         rej_re = cf["reject_re"]
-        if rej_re and rej_re.search(value):
-            continue  # known trap shape (year range as phone): skip span
-        if value in claimed_values and not f.get("share_value"):
-            continue  # same value already claimed by a higher scorer
+        if (rej_re and rej_re.search(value)) or (value in claimed_values and not f.get("share_value")):
+            continue  # known trap shape, or value already claimed by a higher scorer
         _store_local(results, name, value, span, doc, "local",
                      _span_confidence(span, f, mechs, raw, value=value), {}, sorted(mechs))
         claimed_values.add(value)
     for f in pending:
         # Pack-supplied compute hook: derives values from document/sibling state.
         comp = f.get("compute")
-        if not comp or not hasattr(comp, "compute_single"):
-            continue
-        got = comp.compute_single(body, results, f, is_anchored=_is_anchored)
+        got = comp.compute_single(body, results, f, is_anchored=_is_anchored) if comp and hasattr(comp, "compute_single") else None
         if not got:
             continue
-        if len(got) == 3:
-            value, span, comp_conf = got
-        else:
-            value, span = got
-            comp_conf = "high"
-        _store_local(results, f["name"], value, span, doc, "local", comp_conf,
+        _store_local(results, f["name"], got[0], got[1], doc, "local", got[2] if len(got) == 3 else "high",
                      {"computed": True}, ["compute"])
 
 
@@ -711,12 +702,9 @@ def _run_lm_pass(doc: Document, llm_fields: list[dict], results: dict,
             res = _ground_claim(doc, f, resolved_item)
             if not res:  # unverified guesses never ship as values: grounded or null
                 if tier != "big" or not results.get(f["name"], {}).get("grounded"):
-                    results[f["name"]] = {"value": None,
-                                          "verbatim": resolved_item.get("verbatim") or item.get("verbatim"),
-                                          "grounded": False, "source": f"llm-{tier}",
-                                          "confidence": "none",
-                                          "note": "unverified model output nulled",
-                                          "page_number": item.get("page_number")}
+                    results[f["name"]] = {"value": None, "verbatim": resolved_item.get("verbatim") or item.get("verbatim"),
+                                          "grounded": False, "source": f"llm-{tier}", "confidence": "none",
+                                          "note": "unverified model output nulled", "page_number": item.get("page_number")}
                 continue
             res["source"] = f"llm-{tier}"
             results[f["name"]] = res
@@ -749,19 +737,15 @@ def _micro_retry(doc: Document, llm_fields: list[dict], results: dict,
         res = results.get(f["name"], {})
         # Multi-part fields need 2+ atomic spans; a single grounded span
         # cannot cover a multi-sentence truth, so re-ask for the rest.
-        if res.get("grounded") and not (f.get("multi") and len(res.get("_spans") or []) < 2):
-            continue
-        if f.get("nullable"):
-            continue  # N/A-expectation field: an honest null stands, never retried
+        if f.get("nullable") or (res.get("grounded") and not (f.get("multi") and len(res.get("_spans") or []) < 2)):
+            continue  # N/A-expectation null stands; multi-partials with <2 spans re-ask below
         name = f["name"]
         if not res.get("grounded"):
             # Do not re-prompt an explicit pass-1 abstention (no value and no verbatim).
             item1 = raw.get(name) if isinstance(raw, dict) else None
             if isinstance(item1, dict):
                 v1 = item1.get("value") if "value" in item1 else item1.get("v")
-                has_v = isinstance(v1, str) and bool(v1.strip()) and not _is_null_sentinel(v1)
-                has_vb = bool(_verbatim_spans(item1) or item1.get("sid") or item1.get("sids"))
-                if not has_v and not has_vb:
+                if not ((isinstance(v1, str) and v1.strip() and not _is_null_sentinel(v1)) or _verbatim_spans(item1) or item1.get("sid") or item1.get("sids")):
                     continue
             elif name in raw and item1 is None:
                 continue  # explicit null/empty abstention
@@ -836,10 +820,25 @@ def finalize(doc: Document, results: dict, pdf_data: bytes | None) -> dict:
     for r in results.values():
         if isinstance(r, dict):
             r.pop("_retried", None)
-        if not (isinstance(r, dict) and r.get("grounded") and r.get("verbatim")):
+        if not (isinstance(r, dict) and r.get("grounded")):
             continue
-        if isinstance(r.get("value"), list):
-            continue  # table items carry per-row cites, checked at build
+        if r.get("source") == "vlm-crop":
+            csha, cb, pno = str(r.get("crop_sha256") or ""), r.get("crop_bbox"), r.get("page_number")
+            if not (len(csha) == 64 and all(ch in "0123456789abcdef" for ch in csha.lower())
+                    and isinstance(cb, (list, tuple)) and len(cb) == 4 and cb[2] > cb[0] and cb[3] > cb[1]
+                    and isinstance(pno, int) and 1 <= pno <= len(doc.pages)):
+                r["grounded"] = False
+                r["confidence"] = "none"
+                r["note"] = "finalize: invalid visual crop provenance"
+                continue
+            cap = r.get("verbatim_caption") or r.get("verbatim")
+            if isinstance(cap, str) and cap.strip():
+                if not grounding.locate(cap, [doc.pages[pno - 1]], exact=True):
+                    r["verbatim_caption"] = ""
+                    r["verbatim"] = None
+            continue
+        if not r.get("verbatim") or isinstance(r.get("value"), list):
+            continue  # empty proof, or table items (per-row cites checked at build)
         use_exact = str(r.get("source", "")).startswith("llm")
         spans = r.pop("_spans", None)
         if spans:

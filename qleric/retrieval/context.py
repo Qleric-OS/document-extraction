@@ -301,7 +301,10 @@ def _targeted_context(doc, llm_fields: list[dict], budget: int = 12000,
                     break
 
             if reranker is not None and deduped_items:
-                final_items = rerank_candidates(" ".join(keys), deduped_items, reranker, max_rerank=30, timeout_ms=150.0)
+                hint_txt = str(f.get("hint") or "").strip()
+                kw_txt = " ".join(keys)
+                q_str = (f"{hint_txt} {kw_txt}".strip() if hint_txt else kw_txt)[:240]
+                final_items = rerank_candidates(q_str, deduped_items, reranker, max_rerank=30, timeout_ms=150.0)
             else:
                 final_items = [(s_it, fn_it, disp_it) for s_it, fn_it, disp_it, _ in deduped_items]
 

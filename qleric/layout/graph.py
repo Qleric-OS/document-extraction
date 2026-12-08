@@ -19,29 +19,24 @@ EdgeKind = Literal["xref", "override", "definition"]
 
 _LEADING_TYPE_RE = re.compile(
     r"^(?:part|chapter|article|art\.?|section|sec\.?|clause|item|appendix|"
-    r"schedule|exhibit|annex|addendum|attachment|paragraph|para\.?|rule|table|§+)\s*(?:no\.?\s*)?",
-    re.I,
-)
+    r"schedule|exhibit|annex|addendum|attachment|paragraph|para\.?|rule|table|§+)\s*(?:no\.?\s*)?", re.I)
 _REF_KINDS = (
-    r"(?:sections?|sec\.?|articles?|art\.?|clauses?|items?|parts?|chapters?|"
-    r"paragraphs?|para\.?|tables?|exhibits?|schedules?|appendi(?:x|ces)|"
-    r"annex(?:es)?|addend(?:a|ums)|attachments?)"
-)
+    r"(?:sections?|sec\.?|articles?|art\.?|clauses?|items?|parts?|chapters?|paragraphs?|"
+    r"para\.?|tables?|exhibits?|schedules?|appendi(?:x|ces)|annex(?:es)?|addend(?:a|ums?)|attachments?)")
 _ID_TOK_PAT = r"(?:[IVXLC]+|\d+[A-Za-z]?(?:\.\d+[A-Za-z]?)*(?:\([a-z0-9]{1,3}\))*|[A-Z](?:-\d+|\.\d+)*)"
 _XREF_RE = re.compile(
     rf"(?i)\b({_REF_KINDS})\s+(?:No\.?\s*)?"
-    rf"({_ID_TOK_PAT}(?:\s*(?:,|and|or|&)\s*(?:{_REF_KINDS}\s+(?:No\.?\s*)?)?{_ID_TOK_PAT})*)"
+    rf"({_ID_TOK_PAT}(?!\w)(?:\s*(?:,|and|or|&)\s*(?:{_REF_KINDS}\s+(?:No\.?\s*)?)?{_ID_TOK_PAT}(?!\w))*)"
 )
 _SECT_SYM_RE = re.compile(r"§+\s*(\d+(?:\.\d+)*(?:-\d+)?(?:\([a-z0-9]{1,3}\))*)")
 _TOKEN_EXTRACT_RE = re.compile(r"[IVXLC]+|\d+[A-Za-z]?(?:\.\d+[A-Za-z]?)*(?:\([a-z0-9]{1,3}\))*|[A-Z](?:-\d+|\.\d+)*")
 _PAREN_TAIL_RE = re.compile(r"(?:\([a-z0-9]{1,3}\))+$", re.I)
 
 _TYPE_ALIASES = {
-    "sections": "section", "sec": "section", "sec.": "section",
-    "articles": "article", "art": "article", "art.": "article",
-    "clauses": "clause", "items": "item", "parts": "part", "chapters": "chapter",
-    "paragraphs": "paragraph", "para": "paragraph", "para.": "paragraph",
-    "tables": "table", "exhibits": "exhibit", "schedules": "schedule",
+    "sections": "section", "sec": "section", "sec.": "section", "articles": "article",
+    "art": "article", "art.": "article", "clauses": "clause", "items": "item",
+    "parts": "part", "chapters": "chapter", "paragraphs": "paragraph", "para": "paragraph",
+    "para.": "paragraph", "tables": "table", "exhibits": "exhibit", "schedules": "schedule",
     "appendices": "appendix", "appendix": "appendix", "annexes": "annex", "annex": "annex",
     "addenda": "addendum", "addendums": "addendum", "addendum": "addendum",
     "attachments": "attachment", "attachment": "attachment",
@@ -50,57 +45,43 @@ _ATTACHABLE_KINDS = frozenset({"schedule", "exhibit", "appendix", "annex", "adde
 _GENERIC_BARE_KINDS = frozenset({"section", "article", "clause", "item", "part", "chapter", "paragraph", "§"})
 
 _OVERRIDE_ACTIVE_RE = re.compile(
-    r"(?i)\b(?:notwithstanding|supersedes?|overrid(?:es?|ing)|modif(?:y|ies|ied)|"
-    r"amends?|amended|in\s+lieu\s+of|controls?\s+over|prevails?\s+over|carves?\s+out)\b"
-)
+    r"(?i)\b(?:notwithstanding|supersedes?|overrid(?:es?|ing)|modif(?:y|ies|ied)|amends?|amended|"
+    r"in\s+lieu\s+of|controls?\s+over|prevails?\s+over|carves?\s+out)\b")
 _OVERRIDE_DEFER_RE = re.compile(
-    r"(?i)\b(?:subject\s+to|except\s+as\s+(?:otherwise\s+)?(?:provided|set\s+forth|"
-    r"expressly\s+stated|specified)\s+in|save\s+as\s+(?:provided|set\s+forth)\s+in)\b"
-)
-_LOCAL_FOREGOING_RE = re.compile(
-    r"(?i)\bnotwithstanding\s+(?:the\s+)?(?:foregoing|above|preceding)\b"
-)
+    r"(?i)\b(?:subject\s+to|except\s+as\s+(?:otherwise\s+)?(?:provided|set\s+forth|expressly\s+stated|"
+    r"specified)\s+in|save\s+as\s+(?:provided|set\s+forth)\s+in)\b")
+_LOCAL_FOREGOING_RE = re.compile(r"(?i)\bnotwithstanding\s+(?:the\s+)?(?:foregoing|above|preceding)\b")
 _GLOBAL_OVERRIDE_RE = re.compile(
-    r"(?i)\bnotwithstanding\s+anything(?:\s+else)?\s+to\s+the\s+contrary\s+"
-    r"(?:contained\s+)?(?:herein|in\s+this\s+(?:document|instrument|writing|text))\b"
-)
+    r"(?i)\bnotwithstanding\s+anything(?:\s+else)?\s+to\s+the\s+contrary\s+(?:contained\s+)?"
+    r"(?:herein|in\s+this\s+(?:document|instrument|writing|text))\b")
 
 _SENT_SPLIT_RE = re.compile(r"(?<=[.!?;])\s+(?=[A-Z0-9(\[\"“])")
 _DEF_QUOTE_RE = re.compile(
     r'["“]([A-Z][A-Za-z0-9/\-]*(?:\s+(?:[A-Z0-9][A-Za-z0-9/\-]*|of|for|the|and|to|in)){0,5})["”]\s+'
-    r'(?:means|shall\s+mean|has\s+the\s+meaning|refers\s+to|is\s+defined\s+as)\b'
-)
-_DEF_PAREN_RE = re.compile(
-    r'\(\s*(?:the\s+)?["“]([A-Z][A-Za-z0-9/\-]*(?:\s+(?:[A-Z0-9][A-Za-z0-9/\-]*|of|for|the|and|to|in)){0,5})["”]\s*\)'
-)
+    r'(?:means|shall\s+mean|has\s+the\s+meaning|refers\s+to|is\s+defined\s+as)\b')
+_DEF_PAREN_RE = re.compile(r'\(\s*(?:the\s+)?["“]([A-Z][A-Za-z0-9/\-]*(?:\s+(?:[A-Z0-9][A-Za-z0-9/\-]*|of|for|the|and|to|in)){0,5})["”]\s*\)')
 
 _DEF_STOPLIST = frozenset({
-    "party", "parties", "company", "entity", "person", "persons", "document",
-    "instrument", "text", "writing", "section", "article", "clause", "schedule",
-    "exhibit", "appendix", "annex", "table", "state", "date", "day", "days",
-    "month", "months", "year", "years", "time", "term", "terms", "period",
-    "amount", "amounts", "fee", "fees", "cost", "costs", "notice", "notices",
-    "law", "laws", "court", "courts", "information", "services", "product",
-    "products", "rights", "obligations", "purpose", "affiliate", "affiliates",
+    "party", "parties", "company", "entity", "person", "persons", "document", "instrument",
+    "text", "writing", "section", "article", "clause", "schedule", "exhibit", "appendix",
+    "annex", "table", "state", "date", "day", "days", "month", "months", "year", "years",
+    "time", "term", "terms", "period", "amount", "amounts", "fee", "fees", "cost", "costs",
+    "notice", "notices", "law", "laws", "court", "courts", "information", "services",
+    "product", "products", "rights", "obligations", "purpose", "affiliate", "affiliates",
     "parent", "subsidiary", "subsidiaries", "business", "order", "group",
 })
 _ROMAN_ONLY_RE = re.compile(r"^[IVXLC]+$")
 
 _ATTACHED_HEAD_RE = re.compile(
-    r"^\s*(Schedule|Exhibit|Appendix|Annex|Addendum|Attachment)\s+"
-    r"(?:No\.?\s*)?([IVXLC]+|\d+(?:\.\d+)*|[A-Z](?:-\d+|\.\d+)*)\b(.*)$",
-    re.I,
-)
+    r"^\s*(Schedule|Exhibit|Appendix|Annex|Addendum|Attachment)\s+(?:No\.?\s*)?"
+    r"([IVXLC]+|\d+(?:\.\d+)*|[A-Z](?:-\d+|\.\d+)*)\b(.*)$", re.I)
 _TOC_LINE_RE = re.compile(r"(?:\.{3,}\s*\d+\s*$|\s{3,}\d{1,4}\s*$)")
 _TOC_PAGE_RE = re.compile(r"(?i)table\s+of\s+contents")
 _ATTACHED_PROSE_VERBS_RE = re.compile(
-    r"(?i)\b(?:is|are|was|were|be|shall|will|may|must|has|have|had|hereto|thereof|below|above|pursuant|means|incorporated)\b"
-)
+    r"(?i)\b(?:is|are|was|were|be|shall|will|may|must|has|have|had|hereto|thereof|below|above|pursuant|means|incorporated)\b")
 _STATUTE_CTX_RE = re.compile(
-    r"(?i)\b(?:u\.?\s*s\.?\s*c\.?|c\.?\s*f\.?\s*r\.?|pub\.?\s*l\.?|stat\.?|"
-    r"code|statute|regulation|rule\s+\d|form\s+[a-z0-9]{1,3}|"
-    r"iso\s*\d|gaap|ifrs|irs|sec)\b|\b(?:act)\s+of\s+\d{4}\b"
-)
+    r"(?i)\b(?:u\.?\s*s\.?\s*c\.?|c\.?\s*f\.?\s*r\.?|pub\.?\s*l\.?|stat\.?|code|statute|regulation|"
+    r"rule\s+\d|form\s+[a-z0-9]{1,3}|iso\s*\d|gaap|ifrs|irs|sec)\b|\b(?:act)\s+of\s+\d{4}\b")
 _PUBLIC_SCHED_TOK_RE = re.compile(r"^(?:13[dg]|14[ac]|to|k-1)$", re.I)
 _STEM5_RE = re.compile(r"[a-z]{5,}")
 
@@ -134,13 +115,8 @@ class ExternalGap:
     citing_verbatim: str
 
     def to_dict(self) -> dict[str, Any]:
-        return {
-            "ref": self.ref,
-            "ref_kind": self.ref_kind,
-            "source_id": self.source_id,
-            "citing_page": self.citing_page,
-            "citing_verbatim": self.citing_verbatim,
-        }
+        return {"ref": self.ref, "ref_kind": self.ref_kind, "source_id": self.source_id,
+            "citing_page": self.citing_page, "citing_verbatim": self.citing_verbatim}
 
 
 @dataclass
@@ -170,62 +146,70 @@ def _canon_bare(raw_id: str) -> str:
     return s.rstrip(".")
 
 
-def _extract_typed_refs(text: str) -> list[tuple[str, str]]:
+_REF_KIND_PREFIX_RE = re.compile(rf"(?i)\b({_REF_KINDS})\s*(?:No\.?\s*)?")
+_ID_BOUNDED_RE = re.compile(
+    r"(?<![A-Za-z0-9])([IVXLC]+|\d+[A-Za-z]?(?:\.\d+[A-Za-z]?)*(?:\([a-z0-9]{1,3}\))*|[A-Z](?:-\d+|\.\d+)*)(?![A-Za-z0-9])")
+
+
+def _iter_xref_pairs(text: str) -> list[tuple[str, str]]:
+    """Extract (canon_kind, canon_token) pairs without chopping words or merging distinct kinds."""
     hits: list[tuple[str, str]] = []
-    for m in _XREF_RE.finditer(text or ""):
-        raw_kind = m.group(1).lower()
-        kind = _TYPE_ALIASES.get(raw_kind, raw_kind.rstrip("."))
-        tail = m.group(2) or ""
-        for tok in _TOKEN_EXTRACT_RE.findall(tail):
-            hits.append((kind, tok.lower().rstrip(".")))
-    for m in _SECT_SYM_RE.finditer(text or ""):
-        hits.append(("§", m.group(1).lower().rstrip(".")))
+    pos, n, cur_kind = 0, len(text), ""
+    while pos < n:
+        if (km := _REF_KIND_PREFIX_RE.match(text, pos)):
+            cur_kind = _TYPE_ALIASES.get(rk := km.group(1).lower(), rk.rstrip("."))
+            pos = km.end()
+        elif cur_kind and (tm := _ID_BOUNDED_RE.match(text, pos)):
+            hits.append((cur_kind, tm.group(1).lower().rstrip(".")))
+            pos = tm.end()
+        else:
+            pos += 1
+    return hits
+
+
+def _extract_typed_refs(text: str) -> list[tuple[str, str]]:
+    hits = [p for m in _XREF_RE.finditer(text or "") for p in _iter_xref_pairs(m.group(0))]
+    hits.extend(("§", m.group(1).lower().rstrip(".")) for m in _SECT_SYM_RE.finditer(text or ""))
     return hits
 
 
 def _resolve_nodes(
-    kind: str,
-    tok: str,
-    typed_idx: dict[str, list[SectionNode]],
-    bare_idx: dict[str, list[SectionNode]],
+    kind: str, tok: str, typed_idx: dict[str, list[SectionNode]], bare_idx: dict[str, list[SectionNode]],
 ) -> list[SectionNode]:
-    candidates = [tok]
-    stripped = _PAREN_TAIL_RE.sub("", tok).strip().rstrip(".")
-    if stripped and stripped != tok:
-        candidates.append(stripped)
-    for t in candidates:
+    cands_in = [tok]
+    if (stripped := _PAREN_TAIL_RE.sub("", tok).strip().rstrip(".")) and stripped != tok:
+        cands_in.append(stripped)
+    for t in cands_in:
         tkey = f"§ {t}" if kind == "§" else f"{kind} {t}"
-        cands = typed_idx.get(tkey)
-        if cands:
+        if (cands := typed_idx.get(tkey)) or (kind in _GENERIC_BARE_KINDS and (cands := bare_idx.get(t))):
             return cands
-        # Also handle parent tree IDs formatted as "Section 4.1" while reference says "Clause 4.1"
-        if kind in _GENERIC_BARE_KINDS:
-            cands = bare_idx.get(t)
-            if cands:
-                return cands
     return []
 
 
-def _verify_verbatim(
-    span: str,
-    node_pages: list[Page],
-    all_pages: list[Page],
-) -> str | None:
-    s = (span or "").strip()
-    if len(s) < 6:
+def _verify_verbatim_with_page(
+    span: str, node_pages: list[Page], all_pages: list[Page],
+) -> tuple[str, int] | None:
+    if len(s := (span or "").strip()) < 6:
         return None
     target_pages = node_pages if node_pages else all_pages
-    if grounding.locate(s, target_pages, exact=True):
-        return s
+    if (loc := grounding.locate(s, target_pages, exact=True)):
+        return s, int(loc["page_number"])
     # Fallback to longest exact line in span if soft line-wrapping joined across lines
     lines = [ln.strip() for ln in s.splitlines() if len(ln.strip()) >= 10]
     for ln in sorted(lines, key=len, reverse=True):
-        if grounding.locate(ln, target_pages, exact=True):
-            return ln
+        loc = grounding.locate(ln, target_pages, exact=True)
+        if loc:
+            return ln, int(loc["page_number"])
     if node_pages and target_pages is node_pages and len(all_pages) <= 20:
-        if grounding.locate(s, all_pages, exact=True):
-            return s
+        loc = grounding.locate(s, all_pages, exact=True)
+        if loc:
+            return s, int(loc["page_number"])
     return None
+
+
+def _verify_verbatim(span: str, node_pages: list[Page], all_pages: list[Page]) -> str | None:
+    res = _verify_verbatim_with_page(span, node_pages, all_pages)
+    return res[0] if res else None
 
 
 def _collect_attached_sets(tree: SectionNode, pages: Sequence[Page]) -> tuple[set[tuple[str, str]], set[str]]:
@@ -234,10 +218,8 @@ def _collect_attached_sets(tree: SectionNode, pages: Sequence[Page]) -> tuple[se
     attached_toks: set[str] = set()
 
     def _add(kind: str, tok: str) -> None:
-        k = _TYPE_ALIASES.get(kind.lower(), kind.lower().rstrip("."))
-        t = tok.lower().rstrip(".")
-        if t:
-            attached_pairs.add((k, t))
+        if (t := tok.lower().rstrip(".")):
+            attached_pairs.add((_TYPE_ALIASES.get(k := kind.lower(), k.rstrip(".")), t))
             attached_toks.add(t)
 
     pages_by_num = {p.number: p for p in pages}
@@ -249,12 +231,8 @@ def _collect_attached_sets(tree: SectionNode, pages: Sequence[Page]) -> tuple[se
         if _TOC_LINE_RE.search(title_s) or _TOC_LINE_RE.search(id_s):
             continue
         p_txt = (pages_by_num[node.page_start].text or "") if node.page_start in pages_by_num else ""
-        if (
-            node.page_start == node.page_end
-            and _TOC_PAGE_RE.search(p_txt[:500])
-            and len(_norm_ws(node.body or "")) < 40
-            and not node.children
-        ):
+        if (node.page_start == node.page_end and _TOC_PAGE_RE.search(p_txt[:500])
+                and len(_norm_ws(node.body or "")) < 40 and not node.children):
             continue
         for probe in (id_s, title_s):
             m = _ATTACHED_HEAD_RE.match(_norm_ws(probe))
@@ -263,19 +241,15 @@ def _collect_attached_sets(tree: SectionNode, pages: Sequence[Page]) -> tuple[se
 
     for p in pages:
         txt = p.text or ""
-        head_sample = txt[:500]
-        is_toc_page = bool(_TOC_PAGE_RE.search(head_sample))
+        is_toc_page = bool(_TOC_PAGE_RE.search(txt[:500]))
         for raw_ln in txt.splitlines():
             ln = raw_ln.strip()
             if not ln or len(ln) > 95 or _TOC_LINE_RE.search(ln):
                 continue
-            m = _ATTACHED_HEAD_RE.match(ln)
-            if not m:
+            if not (m := _ATTACHED_HEAD_RE.match(ln)):
                 continue
             tail = (m.group(3) or "").strip()
-            if is_toc_page and not tail:
-                continue
-            if _ATTACHED_PROSE_VERBS_RE.search(tail):
+            if (is_toc_page and not tail) or _ATTACHED_PROSE_VERBS_RE.search(tail):
                 continue
             _add(m.group(1), m.group(2))
     return attached_pairs, attached_toks
@@ -284,23 +258,15 @@ def _collect_attached_sets(tree: SectionNode, pages: Sequence[Page]) -> tuple[se
 def _is_statutory_ref(text: str, start: int, end: int, kind: str, tok: str) -> bool:
     if kind == "schedule" and _PUBLIC_SCHED_TOK_RE.match(tok):
         return True
-    lo = max(0, start - 65)
-    hi = min(len(text), end + 65)
-    window = text[lo:hi]
-    if _STATUTE_CTX_RE.search(window):
-        return True
-    return False
+    return bool(_STATUTE_CTX_RE.search(text[max(0, start - 65):min(len(text), end + 65)]))
 
 
 def build_graph(doc: Document, *, tree: SectionNode | None = None, use_cache: bool = True) -> DocumentGraph:
     """Build or return cached domain-free DocumentGraph over DocumentIR."""
     is_lazy = bool(doc.__dict__.get("_lazy_pdf_bytes"))
-    key = None
-    if use_cache and tree is None and not is_lazy:
-        key = doc_cache_key(doc)
-        hit = doc.__dict__.get("_doc_graph_cache")
-        if hit is not None and hit[0] == key:
-            return hit[1]
+    key = doc_cache_key(doc) if use_cache and tree is None and not is_lazy else None
+    if key is not None and (hit := doc.__dict__.get("_doc_graph_cache")) is not None and hit[0] == key:
+        return hit[1]
     stree = tree if tree is not None else build_tree(doc, use_cache=use_cache)
 
     typed_idx: dict[str, list[SectionNode]] = {}
@@ -309,18 +275,13 @@ def build_graph(doc: Document, *, tree: SectionNode | None = None, use_cache: bo
     all_nodes: list[SectionNode] = []
 
     for node in iter_nodes(stree):
-        if node.level == 0:
-            continue
-        all_nodes.append(node)
-        nid = _canon_nid(node.id)
-        if not nid:
-            continue
-        typed_idx.setdefault(nid, []).append(node)
-        nodes_by_canon.setdefault(nid, node)
-        bare = _canon_bare(nid)
-        if bare:
-            bare_idx.setdefault(bare, []).append(node)
-            nodes_by_canon.setdefault(bare, node)
+        if node.level != 0 and (nid := _canon_nid(node.id)):
+            all_nodes.append(node)
+            typed_idx.setdefault(nid, []).append(node)
+            nodes_by_canon.setdefault(nid, node)
+            if (bare := _canon_bare(nid)):
+                bare_idx.setdefault(bare, []).append(node)
+                nodes_by_canon.setdefault(bare, node)
 
     pages_by_num = {p.number: p for p in doc.pages}
     attached_pairs, _ = _collect_attached_sets(stree, doc.pages)
@@ -335,62 +296,48 @@ def build_graph(doc: Document, *, tree: SectionNode | None = None, use_cache: bo
     seen_global_keys: set[tuple[str, str]] = set()
 
     def _node_pages(n: SectionNode) -> list[Page]:
-        return [
-            pages_by_num[pn]
-            for pn in range(n.page_start, n.page_end + 1)
-            if pn in pages_by_num
-        ]
+        return [pages_by_num[pn] for pn in range(n.page_start, n.page_end + 1) if pn in pages_by_num]
 
     for node in all_nodes:
         src_canon = _canon_nid(node.id)
         if not src_canon:
             continue
         npages = _node_pages(node)
-        raw_text = "\n".join(x for x in (node.title, node.body) if x and x.strip()).strip()
-        if not raw_text:
+        if not (raw_text := "\n".join(x for x in (node.title, node.body) if x and x.strip()).strip()):
             continue
 
         # Preserve line/sentence structure for exact grounding verification
-        chunks: list[str] = []
-        for para in re.split(r"\n+", raw_text):
-            ps = para.strip()
-            if not ps:
-                continue
-            sents = [s.strip() for s in _SENT_SPLIT_RE.split(ps) if s.strip()]
-            chunks.extend(sents if sents else [ps])
+        chunks = [s for para in re.split(r"\n+", raw_text) if (ps := para.strip())
+            for s in ([x.strip() for x in _SENT_SPLIT_RE.split(ps) if x.strip()] or [ps])]
 
         for sent in chunks:
             is_active_ov = bool(_OVERRIDE_ACTIVE_RE.search(sent))
             is_defer_ov = bool(_OVERRIDE_DEFER_RE.search(sent))
             refs = _extract_typed_refs(sent)
 
-            # Local "Notwithstanding the foregoing": parent-scoped only, never global
             if is_active_ov and not refs and _LOCAL_FOREGOING_RE.search(sent):
                 if node.parent_id and _canon_nid(node.parent_id) in nodes_by_canon:
                     par = nodes_by_canon[_canon_nid(node.parent_id)]
-                    par_canon = _canon_nid(par.id)
-                    if par_canon != src_canon:
-                        verb = _verify_verbatim(sent, npages, doc.pages)
-                        if verb:
-                            ekey = (src_canon, par_canon, "override")
-                            if ekey not in seen_edge_keys:
-                                seen_edge_keys.add(ekey)
-                                edge = GraphEdge(node.id, par.id, "override", node.page_start, verb)
-                                incoming_overrides.setdefault(par_canon, []).append(edge)
-                                outgoing.setdefault(src_canon, []).append(edge)
+                    if (par_canon := _canon_nid(par.id)) != src_canon and (vp := _verify_verbatim_with_page(sent, npages, doc.pages)):
+                        verb, v_page = vp
+                        ekey = (src_canon, par_canon, "override")
+                        if ekey not in seen_edge_keys:
+                            seen_edge_keys.add(ekey)
+                            edge = GraphEdge(node.id, par.id, "override", v_page, verb)
+                            incoming_overrides.setdefault(par_canon, []).append(edge)
+                            outgoing.setdefault(src_canon, []).append(edge)
 
-            # Document-wide untargeted override ("Notwithstanding anything to the contrary herein")
-            if is_active_ov and not refs and _GLOBAL_OVERRIDE_RE.search(sent):
-                verb = _verify_verbatim(sent, npages, doc.pages)
-                if verb:
-                    gk = (src_canon, verb)
-                    if gk not in seen_global_keys:
-                        seen_global_keys.add(gk)
-                        global_overrides.append((node.id, node.page_start, verb))
+            if (is_active_ov and not refs and _GLOBAL_OVERRIDE_RE.search(sent)
+                    and (vp := _verify_verbatim_with_page(sent, npages, doc.pages))):
+                verb, v_page = vp
+                if (gk := (src_canon, verb)) not in seen_global_keys:
+                    seen_global_keys.add(gk)
+                    global_overrides.append((node.id, v_page, verb))
 
             # Explicit outgoing / incoming override references
             if refs:
-                edge_verb: str | None = None
+                edge_vp: tuple[str, int] | None = None
+                edge_checked = False
                 for kind, tok in refs:
                     targets = _resolve_nodes(kind, tok, typed_idx, bare_idx)
                     if not targets:
@@ -399,19 +346,18 @@ def build_graph(doc: Document, *, tree: SectionNode | None = None, use_cache: bo
                         t_canon = _canon_nid(tnode.id)
                         if not t_canon or t_canon == src_canon:
                             continue
-                        if is_active_ov or is_defer_ov:
-                            ekind: EdgeKind = "override"
-                        else:
-                            ekind = "xref"
+                        ekind: EdgeKind = "override" if is_active_ov or is_defer_ov else "xref"
                         ekey = (src_canon, t_canon, ekind)
                         if ekey in seen_edge_keys:
                             continue
-                        if edge_verb is None:
-                            edge_verb = _verify_verbatim(sent, npages, doc.pages)
-                        if not edge_verb:
+                        if not edge_checked:
+                            edge_vp = _verify_verbatim_with_page(sent, npages, doc.pages)
+                            edge_checked = True
+                        if not edge_vp:
                             break
+                        edge_verb, edge_page = edge_vp
                         seen_edge_keys.add(ekey)
-                        edge = GraphEdge(node.id, tnode.id, ekind, node.page_start, edge_verb)
+                        edge = GraphEdge(node.id, tnode.id, ekind, edge_page, edge_verb)
                         outgoing.setdefault(src_canon, []).append(edge)
                         if is_active_ov:
                             incoming_overrides.setdefault(t_canon, []).append(edge)
@@ -421,61 +367,30 @@ def build_graph(doc: Document, *, tree: SectionNode | None = None, use_cache: bo
                 for dm in pat.finditer(sent):
                     term = _norm_ws(dm.group(1)).strip(" ,;:")
                     tnorm = term.lower()
-                    if (
-                        len(term) < 4
-                        or len(term) > 60
-                        or _ROMAN_ONLY_RE.match(term)
-                        or tnorm in _DEF_STOPLIST
-                        or tnorm in definitions
-                    ):
+                    if (len(term) < 4 or len(term) > 60 or _ROMAN_ONLY_RE.match(term)
+                            or tnorm in _DEF_STOPLIST or tnorm in definitions or not any(ch.isupper() for ch in term)):
                         continue
-                    # Reject single all-lowercase words
-                    if not any(ch.isupper() for ch in term):
-                        continue
-                    d_verb = _verify_verbatim(sent, npages, doc.pages)
-                    if d_verb:
-                        definitions[tnorm] = DefinedTerm(
-                            term=term,
-                            term_norm=tnorm,
-                            node_id=node.id,
-                            page_number=node.page_start,
-                            verbatim=d_verb,
-                        )
+                    if (d_vp := _verify_verbatim_with_page(sent, npages, doc.pages)):
+                        d_verb, d_page = d_vp
+                        definitions[tnorm] = DefinedTerm(term=term, term_norm=tnorm, node_id=node.id,
+                            page_number=d_page, verbatim=d_verb)
 
             # External attachment gaps (unattached Schedules / Exhibits / Appendices / Annexes)
             if not _TOC_LINE_RE.search(sent):
                 for m in _XREF_RE.finditer(sent):
-                    raw_kind = m.group(1).lower()
-                    kind = _TYPE_ALIASES.get(raw_kind, raw_kind.rstrip("."))
-                    if kind not in _ATTACHABLE_KINDS:
-                        continue
-                    tail = m.group(2) or ""
-                    for tok_raw in _TOKEN_EXTRACT_RE.findall(tail):
-                        tok = tok_raw.lower().rstrip(".")
-                        if not tok or (kind, tok) in attached_pairs:
+                    for kind, tok in _iter_xref_pairs(m.group(0)):
+                        if (kind not in _ATTACHABLE_KINDS or not tok or (kind, tok) in attached_pairs
+                                or _is_statutory_ref(sent, m.start(), m.end(), kind, tok)
+                                or (kind, tok) in seen_gap_keys):
                             continue
-                        if _is_statutory_ref(sent, m.start(), m.end(), kind, tok):
-                            continue
-                        # Skip if this sentence itself is an unparsed attachment title header
                         if _ATTACHED_HEAD_RE.match(sent) and len(sent) <= 95 and not _ATTACHED_PROSE_VERBS_RE.search(sent):
                             continue
-                        gkey = (kind, tok)
-                        if gkey in seen_gap_keys:
+                        if not (g_vp := _verify_verbatim_with_page(sent, npages, doc.pages)):
                             continue
-                        g_verb = _verify_verbatim(sent, npages, doc.pages)
-                        if not g_verb:
-                            continue
-                        seen_gap_keys.add(gkey)
-                        ref_disp = f"{kind.title()} {tok.upper() if len(tok) <= 4 else tok}"
-                        external_gaps.append(
-                            ExternalGap(
-                                ref=ref_disp,
-                                ref_kind=kind,
-                                source_id=node.id,
-                                citing_page=node.page_start,
-                                citing_verbatim=g_verb,
-                            )
-                        )
+                        g_verb, g_page = g_vp
+                        seen_gap_keys.add((kind, tok))
+                        external_gaps.append(ExternalGap(ref=f"{kind.title()} {tok.upper() if len(tok) <= 4 else tok}",
+                            ref_kind=kind, source_id=node.id, citing_page=g_page, citing_verbatim=g_verb))
 
     # Also check unheaded / TOC-missed non-TOC pages for external gaps if any page has < 1 section ref
     if not external_gaps or len(all_nodes) <= 2:
@@ -489,59 +404,33 @@ def build_graph(doc: Document, *, tree: SectionNode | None = None, use_cache: bo
                 if not ln or _TOC_LINE_RE.search(ln):
                     continue
                 for m in _XREF_RE.finditer(ln):
-                    raw_kind = m.group(1).lower()
-                    kind = _TYPE_ALIASES.get(raw_kind, raw_kind.rstrip("."))
-                    if kind not in _ATTACHABLE_KINDS:
-                        continue
-                    for tok_raw in _TOKEN_EXTRACT_RE.findall(m.group(2) or ""):
-                        tok = tok_raw.lower().rstrip(".")
-                        if not tok or (kind, tok) in attached_pairs or (kind, tok) in seen_gap_keys:
-                            continue
-                        if _is_statutory_ref(ln, m.start(), m.end(), kind, tok):
+                    for kind, tok in _iter_xref_pairs(m.group(0)):
+                        if (kind not in _ATTACHABLE_KINDS or not tok or (kind, tok) in attached_pairs
+                                or (kind, tok) in seen_gap_keys or _is_statutory_ref(ln, m.start(), m.end(), kind, tok)):
                             continue
                         if _ATTACHED_HEAD_RE.match(ln) and len(ln) <= 95 and not _ATTACHED_PROSE_VERBS_RE.search(ln):
                             continue
-                        g_verb = _verify_verbatim(ln, [p], doc.pages)
-                        if not g_verb:
+                        if not (g_verb := _verify_verbatim(ln, [p], doc.pages)):
                             continue
                         seen_gap_keys.add((kind, tok))
-                        external_gaps.append(
-                            ExternalGap(
-                                ref=f"{kind.title()} {tok.upper() if len(tok) <= 4 else tok}",
-                                ref_kind=kind,
-                                source_id=f"Page {p.number}",
-                                citing_page=p.number,
-                                citing_verbatim=g_verb,
-                            )
-                        )
+                        external_gaps.append(ExternalGap(ref=f"{kind.title()} {tok.upper() if len(tok) <= 4 else tok}",
+                            ref_kind=kind, source_id=f"Page {p.number}", citing_page=p.number, citing_verbatim=g_verb))
 
     # Compute doc frequency of each defined term across sections so boilerplate stays bounded
     if definitions and all_nodes:
-        term_pats = [
-            (dt.term, tnorm, re.compile(r"\b" + re.escape(dt.term) + r"\b"))
-            for tnorm, dt in definitions.items()
-        ]
+        term_pats = [(dt.term, tnorm, re.compile(r"\b" + re.escape(dt.term) + r"\b"))
+            for tnorm, dt in definitions.items()]
         for node in all_nodes:
-            body_s = node.body or ""
-            if not body_s:
+            if not (body_s := node.body or ""):
                 continue
             for term, tnorm, pat in term_pats:
-                # substring prefilter: a regex hit implies the literal is present
                 if term in body_s and pat.search(body_s):
                     definitions[tnorm].doc_freq += 1
 
-    graph = DocumentGraph(
-        tree=stree,
-        typed_idx=typed_idx,
-        bare_idx=bare_idx,
-        nodes_by_canon=nodes_by_canon,
-        outgoing=outgoing,
-        incoming_overrides=incoming_overrides,
-        global_overrides=global_overrides,
-        definitions=definitions,
-        external_gaps=external_gaps,
-        total_sections=len(all_nodes),
-    )
+    graph = DocumentGraph(tree=stree, typed_idx=typed_idx, bare_idx=bare_idx,
+        nodes_by_canon=nodes_by_canon, outgoing=outgoing, incoming_overrides=incoming_overrides,
+        global_overrides=global_overrides, definitions=definitions, external_gaps=external_gaps,
+        total_sections=len(all_nodes))
     if key is not None:
         doc.__dict__["_doc_graph_cache"] = (key, graph)
     return graph
@@ -578,8 +467,33 @@ def expand_dependency_closure(
     already_norm_ctx: str = "",
     query_terms: Sequence[str] = (),
     max_depth: int = 2,
+    corpus_graph: Any = None,
+    doc_id: str | None = None,
 ) -> dict[str, Any]:
     """Expand cycle-safe depth-2 closure over incoming overrides, xrefs, and rare defined terms."""
+    if corpus_graph is not None:
+        from ..corpus import expand_corpus_closure
+        target_doc_id = doc_id
+        if target_doc_id is None:
+            for cid, cdoc in corpus_graph.docs.items():
+                if cdoc.graph is graph:
+                    target_doc_id = cid
+                    break
+        if target_doc_id is None:
+            raise ValueError("doc_id is required when corpus_graph does not contain graph by identity")
+        return expand_corpus_closure(
+            corpus_graph,
+            target_doc_id,
+            seed_node_ids,
+            seed_texts=seed_texts,
+            seen_node_ids=seen_node_ids,
+            clean=clean,
+            max_chars=max_chars,
+            max_def_chars=max_def_chars,
+            already_norm_ctx=already_norm_ctx,
+            query_terms=query_terms,
+            max_depth=max_depth,
+        )
     if max_chars <= 80:
         return {"entries": [], "hops": [], "overrides": [], "definitions": [], "external_gaps": list(graph.external_gaps)}
 

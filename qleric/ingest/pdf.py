@@ -19,7 +19,6 @@ from qleric.tables.segments import (
     find_word_tables_region,
 )
 
-
 def _has_ruled_grid(drawings: list, page_rect=None) -> bool:
     """True when on-page vector drawings include cell boxes/quads or horizontal + vertical lines."""
     if page_rect is not None:
@@ -59,7 +58,6 @@ def _has_ruled_grid(drawings: list, page_rect=None) -> bool:
         if v >= 2 and h >= 2:
             return True
     return False
-
 
 def _tables_from_pdf_page(page, number: int, words: list | None = None) -> list[Table]:
     try:
@@ -132,7 +130,6 @@ def _tables_from_pdf_page(page, number: int, words: list | None = None) -> list[
         return out  # ruled tables win; whitespace never double-counts
     return _word_tables_from_page(page, number, words=words)
 
-
 def _word_tables_from_page(page, number: int, words: list | None = None) -> list[Table]:
     """Whitespace tables on drawing-less pages: header-anchored word blocks."""
     try:
@@ -145,9 +142,7 @@ def _word_tables_from_page(page, number: int, words: list | None = None) -> list
     except Exception:
         return []
 
-
 _BOLD_FONT_TOKENS = ("bold", "black", "heavy", "demi", "medi", "semi", "bx")
-
 
 def _segment_stats(spans: list[dict]) -> tuple[str, tuple[float, float, float, float], float, bool]:
     """Build text, bbox, weighted font_size, and bold flag for a line segment."""
@@ -184,9 +179,7 @@ def _segment_stats(spans: list[dict]) -> tuple[str, tuple[float, float, float, f
                 break
     return text, bbox, font_size, bool(total_chars and bold_chars * 2 >= total_chars)
 
-
 _DOTTED_BOLD_RUNIN_RE = __import__("re").compile(r"^\d+(?:\.\d+)+\.?\s+\S.*\.$")
-
 
 def _is_bold_span(s: dict) -> bool:
     flags = int(s.get("flags", 0) or 0)
@@ -194,7 +187,6 @@ def _is_bold_span(s: dict) -> bool:
         return True
     fname = (s.get("font") or "").lower()
     return any(tok in fname for tok in _BOLD_FONT_TOKENS)
-
 
 def _split_line_spans(spans: list[dict], mat=None) -> list[list[dict]]:
     """Split a PyMuPDF line on large horizontal gaps or run-in bold dotted headings."""
@@ -245,12 +237,8 @@ def _split_line_spans(spans: list[dict], mat=None) -> list[list[dict]]:
         segs.append(cur)
     return segs
 
-
-def _extract_blocks(
-    page,
-    reading_order: str,
-    table_rects: list[tuple[float, float, float, float]] | None = None,
-) -> tuple[TextBlock, ...]:
+def _extract_blocks(page, reading_order: str,
+                    table_rects: list[tuple[float, float, float, float]] | None = None) -> tuple[TextBlock, ...]:
     """Extract lightweight spatial TextBlocks ordered in reading order."""
     import fitz
 
@@ -280,33 +268,18 @@ def _extract_blocks(
     def _sort_key(it):
         return (round(it[1][1] / 2.0), it[1][0])
 
-    raw_blocks = [
-        TextBlock(text=t, bbox=bb, font_size=fs, bold=bd, line_no=idx)
-        for idx, (t, bb, fs, bd) in enumerate(raw_items)
-    ]
+    raw_blocks = [TextBlock(text=t, bbox=bb, font_size=fs, bold=bd, line_no=idx)
+                  for idx, (t, bb, fs, bd) in enumerate(raw_items)]
     from qleric.layout.reading import order_blocks
 
     rect = page.rect * mat if mat is not None else page.rect
-    ordered_blocks = order_blocks(
-        raw_blocks,
-        page_width=float(rect.width),
-        page_height=float(rect.height),
-        span_rects=table_rects,
-    )
-    return tuple(
-        TextBlock(text=b.text, bbox=b.bbox, font_size=b.font_size, bold=b.bold, line_no=idx)
-        for idx, b in enumerate(ordered_blocks)
-    )
+    ordered_blocks = order_blocks(raw_blocks, page_width=float(rect.width), page_height=float(rect.height),
+                                  span_rects=table_rects)
+    return tuple(TextBlock(text=b.text, bbox=b.bbox, font_size=b.font_size, bold=b.bold, line_no=idx)
+                 for idx, b in enumerate(ordered_blocks))
 
-
-def _extract_pdf_page_full(
-    page,
-    page_num: int,
-    ocr_lang: str,
-    *,
-    legacy_text: str | None = None,
-    ocr_engine: OcrEngine | None = None,
-):
+def _extract_pdf_page_full(page, page_num: int, ocr_lang: str, *, legacy_text: str | None = None,
+                            ocr_engine: OcrEngine | None = None):
     """Run full PDF extraction (tables, column reorder, spatial blocks, OCR) on one PyMuPDF page."""
     if legacy_text is None:
         try:
@@ -329,10 +302,8 @@ def _extract_pdf_page_full(
         if tbl.header_cells:
             rcs.extend(c for c in tbl.header_cells if len(c) == 4)
         if rcs:
-            pg_trects.append((
-                min(r[0] for r in rcs), min(r[1] for r in rcs),
-                max(r[2] for r in rcs), max(r[3] for r in rcs),
-            ))
+            pg_trects.append((min(r[0] for r in rcs), min(r[1] for r in rcs),
+                              max(r[2] for r in rcs), max(r[3] for r in rcs)))
     img_count = _page_images(page)
     if has_text:
         text, order = _reorder_page(page, legacy, words=page_words)
@@ -342,23 +313,10 @@ def _extract_pdf_page_full(
     if ores.status == "ok" and ores.text.strip():
         rot = bool(getattr(page, "rotation", 0) % 360)
         ocr_tables = ocr_words_to_tables(ores.words, page_num, float(page.rect.height or 792.0))
-        return (
-            ores.text,
-            "ocr",
-            True,
-            ores.blocks,
-            ocr_tables,
-            img_count,
-            True,
-            True,
-            rot,
-            ores.ms,
-            round(ores.mean_conf, 3),
-        )
-    return "", f"ocr-{ores.status}", False, (), [], img_count, True, False, False, ores.ms, (
-        round(ores.mean_conf, 3) if ores.status == "low-quality" else None
-    )
-
+        return (ores.text, "ocr", True, ores.blocks, ocr_tables, img_count, True, True, rot, ores.ms,
+                round(ores.mean_conf, 3))
+    return ("", f"ocr-{ores.status}", False, (), [], img_count, True, False, False, ores.ms,
+            round(ores.mean_conf, 3) if ores.status == "low-quality" else None)
 
 def materialize_pages(document: Document, page_numbers: Iterable[int] | None = None) -> Document:
     """Pass-2 lazy PDF materializer: populate blocks, tables, and column order on target pages."""
@@ -414,7 +372,6 @@ def materialize_pages(document: Document, page_numbers: Iterable[int] | None = N
         for lazy_key in ("_lazy_pdf_bytes", "_lazy_ocr_lang", "_lazy_ocr_engine", "_lazy_page_tables", "_lazy_materialized", "_lazy_reordered"):
             document.__dict__.pop(lazy_key, None)
     return document
-
 
 def check_reorder_lazy_pages(document: Document, page_numbers: Iterable[int]) -> bool:
     """Lightweight column-order check on hit pages of a lazy PDF without extracting blocks/tables.
@@ -472,7 +429,6 @@ def check_reorder_lazy_pages(document: Document, page_numbers: Iterable[int]) ->
             document.__dict__.pop(cache_key, None)
     return changed
 
-
 def _select_ocr_pages(total_pages: int, max_pages: int | None) -> set[int] | None:
     """When capping OCR pages on very long scans, cover front summaries plus tail financial schedules."""
     if max_pages is None or max_pages <= 0 or total_pages <= max_pages:
@@ -484,7 +440,6 @@ def _select_ocr_pages(total_pages: int, max_pages: int | None) -> set[int] | Non
         for pno in range(max(1, total_pages - tail + 1), total_pages + 1):
             picked.add(pno)
     return picked
-
 
 def parse_pdf(
     data: bytes,

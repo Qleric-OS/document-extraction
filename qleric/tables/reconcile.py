@@ -114,6 +114,7 @@ def _canon_row_key(label: str) -> tuple[str, str]:
 
 def _parse_col_period_and_qual(header: str) -> tuple[str, str, float | None]:
     raw = " ".join((header or "").split()).strip()
+    if not raw: return "", "", None
 
     qual = ""
     if _QUAL_ADJ_RE.search(raw):
@@ -141,6 +142,7 @@ def _parse_col_period_and_qual(header: str) -> tuple[str, str, float | None]:
         return f"{m_q.group(1).lower()} {yr}", qual, col_mult
 
     m_ye = _YEAR_END_DATE_RE.search(raw)
+    if m_ye: return m_ye.group(1), qual, col_mult
 
     m_fy = _FY_YEAR_RE.search(raw)
     if m_fy:
@@ -153,19 +155,25 @@ def _parse_col_period_and_qual(header: str) -> tuple[str, str, float | None]:
     if m_mdy:
         mo = _MONTH_NUM.get(m_mdy.group(1).lower().rstrip("."))
         dy, yr = int(m_mdy.group(2)), m_mdy.group(3)
+        if mo == 12 and dy == 31: return yr, qual, col_mult
+        if mo: return f"{yr}-{mo:02d}-{dy:02d}", qual, col_mult
 
     m_yr = _BARE_YEAR_RE.search(cleaned or raw)
+    if m_yr: return m_yr.group(1), qual, col_mult
 
     return _SPACE_PUNCT_RE.sub(" ", (cleaned or raw).lower()).strip(), qual, col_mult
 
 def _parse_table_number(raw: str) -> float | None:
     s = " ".join((raw or "").split()).strip()
+    if not s or s in ("-", "—", "–", "--", "N/A", "n/a", "nil"): return None
     s = _FN_TRAIL_RE.sub("", s).strip()
+    if not _NUM_CHECK_RE.match(s): return None
     neg = False
     if s.startswith("(") and s.endswith(")"):
         neg = True
         s = s[1:-1].strip()
     val = _extract_numeric(s)
+    if val is None: return None
     if neg and val > 0:
         val = -val
     return float(val)
@@ -175,9 +183,12 @@ def _find_page_restatement_cue(doc: Document, page_numbers: Sequence[int]) -> st
     check_nums = list(dict.fromkeys([*page_numbers, 1]))
     for pn in check_nums:
         pg = pg_map.get(pn)
+        if pg is None: continue
         for raw_ln in (pg.text or "").splitlines():
             ln = raw_ln.strip()
+            if len(ln) < 6 or not _RESTATE_CUE_RE.search(ln): continue
             cand = ln[:200] if len(ln) <= 200 else ln[:200].rsplit(" ", 1)[0].strip()
+            if grounding.locate(cand, [pg], exact=True): return cand
     return ""
 
 def _ground_cell_verbatim(doc: Document, page_num: int, label: str, raw_val: str) -> str | None:
@@ -185,6 +196,7 @@ def _ground_cell_verbatim(doc: Document, page_num: int, label: str, raw_val: str
     search_pages = [pg] if pg is not None else doc.pages
     rv = " ".join((raw_val or "").split()).strip()
     lbl = " ".join((label or "").split()).strip()
+    if not rv: return None
 
     # Prefer the exact rendered table line containing all significant label tokens and value
     if pg is not None and pg.text:
@@ -194,14 +206,18 @@ def _ground_cell_verbatim(doc: Document, page_num: int, label: str, raw_val: str
             low_ln = ln.lower()
             if lbl_toks and all(tk in low_ln for tk in lbl_toks):
                 cand = ln[:200] if len(ln) <= 200 else ln[:200].rsplit(" ", 1)[0].strip()
+                if grounding.locate(cand, [pg], exact=True): return cand
         for ln in lines_with_val:
             low_ln = ln.lower()
             if not lbl_toks or any(tk in low_ln for tk in lbl_toks):
                 cand = ln[:200] if len(ln) <= 200 else ln[:200].rsplit(" ", 1)[0].strip()
+                if grounding.locate(cand, [pg], exact=True): return cand
 
     # Fallback: combined label + value or bare raw value exact on page
     for probe in (f"{lbl} {rv}", rv):
+        if probe and grounding.locate(probe, search_pages, exact=True): return probe
     if pg is not None and search_pages is not doc.pages:
+        if grounding.locate(rv, doc.pages, exact=True): return rv
     return None
 
 def extract_table_claims(
@@ -214,6 +230,7 @@ def extract_table_claims(
     """Extract normalized, grounded table line-item claims from one document at $0."""
     claims: list[TableCellClaim] = []
     tbls = tables_to_json(doc)
+    if not tbls: return claims
 
     for tbl in tbls:
         pages = list(tbl.get("pages") or [])
@@ -232,16 +249,20 @@ def extract_table_claims(
         for row in tbl.get("rows") or []:
             raw_label = str(row.get("label") or "").strip()
             row_key, row_qual = _canon_row_key(raw_label)
+            if not row_key: continue
             pg_num = int(row.get("page_number") or (pages[0] if pages else 1))
             values = row.get("values") or {}
             bboxes = row.get("bboxes") or {}
 
             for ck in col_keys[1:]:
                 p_key, col_qual, col_mult = parsed_cols.get(ck, ("", "", None))
+                if not p_key or col_qual == "adjustment": continue
                 raw_v = str(values.get(ck) or "").strip()
                 num = _parse_table_number(raw_v)
+                if num is None: continue
                 mult = col_mult if col_mult is not None else tbl_scale
                 verb = _ground_cell_verbatim(doc, pg_num, raw_label, raw_v)
+                if not verb: continue
                 cb = tuple(float(x) for x in (bboxes.get(ck) or ()))
                 claims.append(
                     TableCellClaim(
@@ -340,6 +361,7 @@ def reconcile_tables(
         baseline_mismatch = None
         for pc in prior_cols:
             earlier = [c for c in series if c.doc_index < pc.doc_index]
+            if not earlier: continue
             base_c = earlier[-1]
             if not _nums_close(base_c.scaled_value, pc.scaled_value, tol, rel_tol):
                 baseline_mismatch = (base_c, pc)
@@ -466,11 +488,16 @@ def reconcile_tables(
     }
 
 def _parse_prose_number(entry: dict[str, Any] | None) -> float | None:
+    if not isinstance(entry, dict) or not entry.get("grounded") or entry.get("value") is None: return None
+    if entry.get("decision") == "NEEDS_REVIEW" or entry.get("contradiction"): return None
     val = entry["value"]
+    if isinstance(val, (int, float)) and not isinstance(val, bool): return float(val)
     raw = str(val).strip()
+    if not raw: return None
     neg = raw.startswith("(") and raw.endswith(")")
     clean_s = raw[1:-1].strip() if neg else raw
     num = _extract_numeric(clean_s)
+    if num is None: return None
     if neg and num > 0:
         num = -num
     m_sc = _PROSE_SCALE_RE.search(clean_s) or _PROSE_SCALE_RE.search(str(entry.get("verbatim") or ""))

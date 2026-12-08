@@ -27,14 +27,12 @@ _STYLE_FS_RE = re.compile(r"font-size\s*:\s*(\d+(?:\.\d+)?)\s*(pt|px)?", re.I)
 _STYLE_BOLD_RE = re.compile(r"font-weight\s*:\s*(bold|bolder|[6-9]\d\d)", re.I)
 _WS_RE = re.compile(r"[ \t\r\f\v]+")
 
-
 @dataclass
 class _HtmlCell:
     text: str
     is_header: bool
     colspan: int
     rowspan: int
-
 
 @dataclass
 class _HtmlTableFrame:
@@ -44,7 +42,6 @@ class _HtmlTableFrame:
     cur_row: list[_HtmlCell] | None = None
     cur_cell: dict[str, Any] | None = None
     in_thead: bool = False
-
 
 class _DocHtmlParser(HTMLParser):
     def __init__(self) -> None:
@@ -324,7 +321,6 @@ class _DocHtmlParser(HTMLParser):
             )
             pg["y"] = y1 + 4.0
 
-
 def _expand_html_grid(raw_rows: list[list[_HtmlCell]]) -> tuple[list[list[str]], list[bool]]:
     """Expand colspan/rowspan cells into a rectangular string matrix and header-row flags."""
     placed: dict[tuple[int, int], str] = {}
@@ -351,7 +347,6 @@ def _expand_html_grid(raw_rows: list[list[_HtmlCell]]) -> tuple[list[list[str]],
     hdr_flags = [row_is_hdr.get(r, r == 0) for r in range(nrows)]
     return grid, hdr_flags
 
-
 def _collapse_dup_cols(work: list[list[str]]) -> list[list[str]]:
     """Collapse consecutive columns that are identical in every row (colspan repeat artifacts)."""
     if not work or not work[0]:
@@ -367,12 +362,8 @@ def _collapse_dup_cols(work: list[list[str]]) -> list[list[str]]:
         return work
     return [[row[c] for c in keep] for row in work]
 
-
-def _strip_empty_and_currency_cols(
-    grid: list[list[str]],
-    *,
-    row_is_hdr: list[bool] | None = None,
-) -> list[list[str]]:
+def _strip_empty_and_currency_cols(grid: list[list[str]], *,
+                                    row_is_hdr: list[bool] | None = None) -> list[list[str]]:
     """Drop empty spacer columns and merge EDGAR split currency/paren columns."""
     if not grid:
         return []
@@ -395,50 +386,34 @@ def _strip_empty_and_currency_cols(
     while c < ncols:
         col_vals = [row[c] for row in work]
         body_non_empty = [work[r][c] for r in body_rows if work[r][c]]
-        if (
-            c + 1 < ncols
-            and body_non_empty
-            and all(_CURRENCY_LEFT_RE.match(v) for v in body_non_empty)
-            and _hdr_compatible(c, c + 1)
-            and any(_NUM_DATA_RE.search(work[r][c + 1]) for r in body_rows if work[r][c])
-        ):
+        if (c + 1 < ncols and body_non_empty and _hdr_compatible(c, c + 1)
+                and all(_CURRENCY_LEFT_RE.match(v) for v in body_non_empty)
+                and any(_NUM_DATA_RE.search(work[r][c + 1]) for r in body_rows if work[r][c])):
             nxt = [work[r][c + 1] for r in range(len(work))]
-            fused = [
-                (nxt[r] if flags[r] and nxt[r] else (f"{col_vals[r]}{nxt[r]}".strip() if col_vals[r] else nxt[r]))
-                for r in range(len(work))
-            ]
+            fused = [(nxt[r] if flags[r] and nxt[r] else (f"{col_vals[r]}{nxt[r]}".strip() if col_vals[r] else nxt[r]))
+                     for r in range(len(work))]
             c_prev = c + 1
             c += 2
             while c < ncols:
                 t_body = [work[r][c] for r in body_rows if work[r][c]]
                 if t_body and all(_PAREN_RIGHT_RE.match(v) for v in t_body) and _hdr_compatible(c, c_prev):
-                    fused = [
-                        (fused[r] if flags[r] else f"{fused[r]}{work[r][c]}".strip())
-                        for r in range(len(work))
-                    ]
+                    fused = [(fused[r] if flags[r] else f"{fused[r]}{work[r][c]}".strip())
+                             for r in range(len(work))]
                     c += 1
                 else:
                     break
             merged_cols.append(fused)
             continue
-        if (
-            merged_cols
-            and all(not work[r][c] for r in body_rows)
-            and all((not work[r][c]) or (not merged_cols[-1][r]) or work[r][c] == merged_cols[-1][r] for r, is_h in enumerate(flags) if is_h)
-        ):
+        if (merged_cols and all(not work[r][c] for r in body_rows)
+                and all((not work[r][c]) or (not merged_cols[-1][r]) or work[r][c] == merged_cols[-1][r] for r, is_h in enumerate(flags) if is_h)):
             # Drop trailing empty data column duplicated from a colspan header
             c += 1
             continue
-        if (
-            merged_cols
-            and body_non_empty
-            and all(_PAREN_RIGHT_RE.match(v) for v in body_non_empty)
-            and all((not work[r][c]) or (not merged_cols[-1][r]) or work[r][c] == merged_cols[-1][r] for r, is_h in enumerate(flags) if is_h)
-        ):
-            merged_cols[-1] = [
-                (merged_cols[-1][r] if flags[r] else f"{merged_cols[-1][r]}{col_vals[r]}".strip())
-                for r in range(len(work))
-            ]
+        if (merged_cols and body_non_empty
+                and all(_PAREN_RIGHT_RE.match(v) for v in body_non_empty)
+                and all((not work[r][c]) or (not merged_cols[-1][r]) or work[r][c] == merged_cols[-1][r] for r, is_h in enumerate(flags) if is_h)):
+            merged_cols[-1] = [(merged_cols[-1][r] if flags[r] else f"{merged_cols[-1][r]}{col_vals[r]}".strip())
+                               for r in range(len(work))]
             c += 1
             continue
         merged_cols.append(col_vals)
@@ -446,7 +421,6 @@ def _strip_empty_and_currency_cols(
     out = [[merged_cols[ci][r] for ci in range(len(merged_cols))] for r in range(len(work))]
     out = _collapse_dup_cols(out)
     return [row for row in out if any(cell for cell in row)]
-
 
 def _is_layout_grid(grid: list[list[str]]) -> bool:
     """Reject 2-col narrative/bullet indent tables disguised as HTML tables."""
@@ -462,7 +436,6 @@ def _is_layout_grid(grid: list[list[str]]) -> bool:
     if bullet_frac >= 0.5 and avg_col1 >= 50 and not has_numeric:
         return True
     return False
-
 
 def parse_html(data: bytes) -> Document:
     """Parse native HTML / SEC EDGAR iXBRL bytes into a grounded Document."""

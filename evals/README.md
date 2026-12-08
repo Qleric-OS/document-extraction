@@ -1,8 +1,8 @@
-# Evals index (52 scripts)
+# Evals index (54 scripts)
 
-Canonical entry point: `python3 evals/run_battery.py` — runs the 15
+Canonical entry point: `python3 evals/run_battery.py` — runs the 20
 standing `$0` regression gates sequentially and exits `0` iff every
-floor holds. Floors below are the v1.0 Pre-Phase 6 bars (§13.5).
+floor holds. Floors below are the v2.0 Pre-Phase 9 bars (§7.5).
 
 Conventions: every gate prints `EXIT-CRITERION PASS|FAIL` and returns
 `0|1`. `$0` suites are deterministic (seeded); anything needing a key,
@@ -10,7 +10,7 @@ a priced model call, or an unvendored dataset lives outside the battery.
 `eval_reading.py` runs standalone-first inside the battery (timing
 sensitive: XY-Cut/IR latency must be measured uncontended).
 
-## Standing Gates (15 suites, all in `run_battery.py`)
+## Standing Gates (20 suites, all in `run_battery.py`)
 
 | Script | What it gates | Floor |
 |---|---|---|
@@ -29,11 +29,17 @@ sensitive: XY-Cut/IR latency must be measured uncontended).
 | `eval_contested.py` | L4 contradiction abstention vs controls | 30/30, 0/20 FA, fg=0 |
 | `eval_leg16.py` | Leg 16 override closure + external gaps | 45/45, F1=1.000, graph<25ms |
 | `eval_leg18.py` | Leg 18 override/conflict/invariants/proof | 100% + proof<1ms, 30/30 tamper |
+| `eval_leg19.py` | Leg 19 stateless SchemaSpec + invariants | 60/60 F1=1.00, 0 fg |
+| `eval_leg20.py` | Leg 20 MCP/CLI/API v2.1 surface parity | 11/11 tools, 84/84 parity+tamper |
+| `eval_leg21.py` | Leg 21 corpus gap resolution + closure | F1=1.00, <2ms/corpus, fg=0 |
+| `eval_leg22.py` | Leg 22 restated table/prose reconcile | FIN 40/40, fg=0 |
+| `eval_leg23.py` | Leg 23 corpus proof replay + tamper | 30+36 100%, <1ms, $0 |
 
-## Phase 1–5 Leg Harnesses (not in battery)
+## Phase 1–8 Leg Harnesses (not in battery unless gated above)
 
 Per-leg acceptance records; most need keys, priced calls, or external
-data. (`eval_leg16.py` / `eval_leg18.py` double as standing gates above.)
+data. (`eval_leg16.py` / `eval_leg18.py`–`eval_leg23.py` double as
+standing gates above.)
 
 | Script | Covers |
 |---|---|
@@ -43,6 +49,8 @@ data. (`eval_leg16.py` / `eval_leg18.py` double as standing gates above.)
 | `eval_leg14.py` | RapidOCR engine + scanned table hierarchy |
 | `eval_leg15.py` | (see file docstring) |
 | `eval_leg17.py` | Live Map-Filter-Reduce long-doc eval (keyed, priced) |
+| `eval_leg24.py` | Visual crop-to-VLM suite (priced `--priced` only) |
+| `eval_leg25.py` | ONNX OCR + dense reranker + real-filing audit (external data) |
 
 ## Dataset / Corpus Generators
 

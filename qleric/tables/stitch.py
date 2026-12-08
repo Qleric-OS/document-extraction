@@ -36,7 +36,6 @@ _WRAP_CONT_END_RE = re.compile(r"(?:[-,&/]|\b(?:and|or|of|for|to|in|from|with|th
 _NEW_TABLE_CAPTION_RE = re.compile(r"(?i)^(?:table|schedule|exhibit|statement|appendix)\s+[A-Z0-9IVX]+")
 _STRIP_CONT_HDR_RE = re.compile(r"(?i)\s*\(\s*cont(?:inued|\.)\s*\)\s*$")
 
-
 @dataclass(frozen=True)
 class StitchedTable:
     """Logical multi-page (or single-page) table spanning 1..N consecutive pages."""
@@ -54,7 +53,6 @@ class StitchedTable:
     continued_caption: str | None = None
     bboxes_by_page: dict[int, tuple[float, float, float, float]] | None = None
 
-
 @dataclass
 class _TablePart:
     src_idx: int
@@ -67,10 +65,8 @@ class _TablePart:
     bbox: tuple[float, float, float, float] | None
     col_xs: list[tuple[float, float] | None]
 
-
 def _flatten_header_cols(header_rows: list[list[str]]) -> list[str]:
-    if not header_rows:
-        return []
+    if not header_rows: return []
     ncol = max(len(r) for r in header_rows)
     out: list[str] = []
     for j in range(ncol):
@@ -82,25 +78,21 @@ def _flatten_header_cols(header_rows: list[list[str]]) -> list[str]:
         out.append(" ".join(parts))
     return out
 
-
 def _norm_hdr(s: str | None) -> str:
     txt = _STRIP_CONT_HDR_RE.sub("", (s or "").strip())
     return re.sub(r"[^a-z0-9]+", " ", txt.lower()).strip()
-
 
 def _cell_rect_bbox(tbl: Table) -> tuple[float, float, float, float] | None:
     rects = [c for row in (tbl.cells or ()) for c in row if len(c) == 4]
     if tbl.header_cells:
         rects.extend(c for c in tbl.header_cells if len(c) == 4)
-    if not rects:
-        return None
+    if not rects: return None
     return (
         min(r[0] for r in rects),
         min(r[1] for r in rects),
         max(r[2] for r in rects),
         max(r[3] for r in rects),
     )
-
 
 def _column_x_bounds(
     header_cells: list[list[list[float]]],
@@ -120,14 +112,12 @@ def _column_x_bounds(
             cols[j] = (min(xs0), max(xs1))
     return cols
 
-
 def _split_header_and_body(
     raw_headers: list[str],
     raw_rows: list[list[str]],
 ) -> tuple[list[list[str]], list[list[str]], int]:
     """Split table into ``(header_rows, body_rows, n_fused)`` without absorbing section dividers."""
-    if not raw_headers:
-        return [], raw_rows, 0
+    if not raw_headers: return [], raw_rows, 0
     _, n_fused = _fuse_leading(raw_headers, raw_rows)
     header_rows = [raw_headers]
     kept = 0
@@ -161,10 +151,8 @@ def _split_header_and_body(
             if n0 == h0_norm and (has_col_group_span or not _is_data_row(nxt)) and len(nxt) == len(raw_headers):
                 header_rows.append(nxt)
                 kept += 1
-            else:
-                break
+            else: break
     return header_rows, raw_rows[kept:], kept
-
 
 def _to_part(src_idx: int, tbl: Table) -> _TablePart:
     raw_headers = [str(c or "") for c in (tbl.headers or ())]
@@ -197,18 +185,15 @@ def _to_part(src_idx: int, tbl: Table) -> _TablePart:
         col_xs=col_xs,
     )
 
-
 def _x_interval_iou(a: tuple[float, float], b: tuple[float, float]) -> float:
     inter = max(0.0, min(a[1], b[1]) - max(a[0], b[0]))
     union = max(a[1], b[1]) - min(a[0], b[0])
     return inter / union if union > 0 else 0.0
 
-
 def _columns_compatible(prev: _TablePart, nxt: _TablePart) -> bool:
     ncol_a = max([len(r) for r in prev.header_rows] + [len(r) for r in prev.body_rows], default=0)
     ncol_b = max([len(r) for r in nxt.header_rows] + [len(r) for r in nxt.body_rows], default=0)
-    if ncol_a < 2 or ncol_a != ncol_b:
-        return False
+    if ncol_a < 2 or ncol_a != ncol_b: return False
 
     if prev.bbox is not None and nxt.bbox is not None:
         horiz_iou = _x_interval_iou((prev.bbox[0], prev.bbox[2]), (nxt.bbox[0], nxt.bbox[2]))
@@ -221,17 +206,13 @@ def _columns_compatible(prev: _TablePart, nxt: _TablePart) -> bool:
         if deltas:
             med_delta = median(deltas)
             max_delta = max(deltas)
-            if horiz_iou < 0.70 and not (med_delta <= 6.0 and max_delta <= 12.0):
-                return False
-        elif horiz_iou < 0.70:
-            return False
+            if horiz_iou < 0.70 and not (med_delta <= 6.0 and max_delta <= 12.0): return False
+        elif horiz_iou < 0.70: return False
     return True
-
 
 def _headers_match(hdr_rows_a: Sequence[Sequence[str]], hdr_rows_b: Sequence[Sequence[str]]) -> int:
     """Return number of leading rows of ``hdr_rows_b`` matching ``hdr_rows_a``, else 0."""
-    if not hdr_rows_a or not hdr_rows_b:
-        return 0
+    if not hdr_rows_a or not hdr_rows_b: return 0
     # Match exact multi-row stack if counts match; otherwise check stacked or row-0 equality.
     checks: list[int] = []
     if len(hdr_rows_b) >= len(hdr_rows_a):
@@ -256,8 +237,7 @@ def _headers_match(hdr_rows_a: Sequence[Sequence[str]], hdr_rows_b: Sequence[Seq
             if matches < 0.75 * ncol:
                 all_ok = False
                 break
-        if all_ok:
-            return k
+        if all_ok: return k
     if len(hdr_rows_a) > 1 and len(hdr_rows_b) == 1:
         # Multi-row header repeated on next page as collapsed single row
         flat_a = _flatten_header_cols([list(r) for r in hdr_rows_a])
@@ -269,22 +249,17 @@ def _headers_match(hdr_rows_a: Sequence[Sequence[str]], hdr_rows_b: Sequence[Seq
                 for j in range(ncol)
                 if _norm_hdr(flat_a[j] if j < len(flat_a) else "") == _norm_hdr(rb[j] if j < len(rb) else "")
             )
-            if matches >= 0.75 * ncol:
-                return 1
+            if matches >= 0.75 * ncol: return 1
     return 0
 
-
 def _page_height(page: Page) -> float:
-    if page.blocks:
-        return max(b.bbox[3] for b in page.blocks) + 20.0
+    if page.blocks: return max(b.bbox[3] for b in page.blocks) + 20.0
     return 792.0
-
 
 def _in_any_box(blk: TextBlock, boxes: Sequence[tuple[float, float, float, float]]) -> bool:
     cx = (blk.bbox[0] + blk.bbox[2]) / 2.0
     cy = (blk.bbox[1] + blk.bbox[3]) / 2.0
     return any(b[0] - 2.0 <= cx <= b[2] + 2.0 and b[1] - 2.0 <= cy <= b[3] + 2.0 for b in boxes)
-
 
 def _gap_blocks_between(
     page_prev: Page | None,
@@ -318,27 +293,18 @@ def _gap_blocks_between(
 
     def _collect(page: Page | None, boxes: Sequence[tuple[float, float, float, float]], is_after: bool, y_ref: float | None):
         nonlocal cont_cap
-        if page is None or not page.blocks or y_ref is None:
-            return
+        if page is None or not page.blocks or y_ref is None: return
         ph = _page_height(page)
         for blk in page.blocks:
             s = " ".join(blk.text.split())
-            if not s or s in skip or s in top_repeat:
-                continue
-            if _in_any_box(blk, boxes):
-                continue
-            if is_after and blk.bbox[1] < y_ref - 1.0:
-                continue
-            if not is_after and blk.bbox[3] > y_ref + 1.0:
-                continue
-            if blk.bbox[3] <= 0.055 * ph or blk.bbox[1] >= 0.945 * ph:
-                continue
-            if _PAGE_NUM_RE.match(s):
-                continue
-            if is_after and (_FOOTNOTE_LINE_RE.match(s) or _NOTE_SOURCE_RE.match(s)):
-                continue
-            if _UNIT_BANNER_RE.match(s):
-                continue
+            if not s or s in skip or s in top_repeat: continue
+            if _in_any_box(blk, boxes): continue
+            if is_after and blk.bbox[1] < y_ref - 1.0: continue
+            if not is_after and blk.bbox[3] > y_ref + 1.0: continue
+            if blk.bbox[3] <= 0.055 * ph or blk.bbox[1] >= 0.945 * ph: continue
+            if _PAGE_NUM_RE.match(s): continue
+            if is_after and (_FOOTNOTE_LINE_RE.match(s) or _NOTE_SOURCE_RE.match(s)): continue
+            if _UNIT_BANNER_RE.match(s): continue
             if _CONT_RE.search(s) and len(s) <= 120:
                 if not is_after:
                     cont_cap = s
@@ -348,7 +314,6 @@ def _gap_blocks_between(
     _collect(page_prev, prev_boxes, True, prev_part.bbox[3] if prev_part.bbox else None)
     _collect(page_nxt, nxt_boxes, False, nxt_part.bbox[1] if nxt_part.bbox else None)
     return gap, cont_cap, top_repeat
-
 
 def _has_barrier(
     doc: Document,
@@ -370,21 +335,17 @@ def _has_barrier(
     # 1. Explicit SectionNode headings falling in the gap below prev or above nxt
     if prev_part.bbox is not None:
         for hn in heading_nodes_by_page.get(prev_part.page_number, ()):
-            if hn.bbox and hn.bbox[1] >= prev_part.bbox[3] - 1.0 and not _CONT_RE.search(hn.title):
-                return True, cont_cap
+            if hn.bbox and hn.bbox[1] >= prev_part.bbox[3] - 1.0 and not _CONT_RE.search(hn.title): return True, cont_cap
     if nxt_part.bbox is not None:
         for hn in heading_nodes_by_page.get(nxt_part.page_number, ()):
-            if " ".join(hn.title.split()) in top_repeat:
-                continue
-            if hn.bbox and hn.bbox[3] <= nxt_part.bbox[1] + 1.0 and not _CONT_RE.search(hn.title):
-                return True, cont_cap
+            if " ".join(hn.title.split()) in top_repeat: continue
+            if hn.bbox and hn.bbox[3] <= nxt_part.bbox[1] + 1.0 and not _CONT_RE.search(hn.title): return True, cont_cap
 
     # 2. Unclassified prominent heading / new-table caption lines or >= 2 full prose sentences
     prose_texts: list[str] = []
     for pg_no, blk in gap:
         txt = " ".join(blk.text.split())
-        if _NEW_TABLE_CAPTION_RE.match(txt) and not _CONT_RE.search(txt):
-            return True, cont_cap
+        if _NEW_TABLE_CAPTION_RE.match(txt) and not _CONT_RE.search(txt): return True, cont_cap
         prominent = blk.bold or blk.font_size >= body_fs + 0.6
         if prominent and len(txt.split()) <= 14 and not txt.endswith(".") and len(txt) <= 100:
             # New heading right above table or after previous table
@@ -397,8 +358,7 @@ def _has_barrier(
             last_lines = [ln.strip() for ln in page_prev.text.splitlines() if ln.strip()][-4:]
             head_lines = [ln.strip() for ln in page_nxt.text.splitlines() if ln.strip()][:4]
             for ln in head_lines:
-                if _NEW_TABLE_CAPTION_RE.match(ln) and not _CONT_RE.search(ln):
-                    return True, cont_cap
+                if _NEW_TABLE_CAPTION_RE.match(ln) and not _CONT_RE.search(ln): return True, cont_cap
                 if _CONT_RE.search(ln) and len(ln) <= 100:
                     cont_cap = cont_cap or ln
             joined = " ".join(last_lines + head_lines)
@@ -413,8 +373,7 @@ def _has_barrier(
     sentence_count = 0
     for pg_no in (prev_part.page_number, nxt_part.page_number):
         pg_lines = [txt for pno, txt in prose_texts if pno == pg_no]
-        if not pg_lines:
-            continue
+        if not pg_lines: continue
         joined = " ".join(pg_lines)
         for seg in _SENTENCE_END_RE.split(joined):
             seg_s = seg.strip()
@@ -423,11 +382,9 @@ def _has_barrier(
         # If no punctuation split caught multi-block trailing period sentences
         if sentence_count == 0 and sum(1 for ln in pg_lines if len(ln.split()) >= 6 and ln.endswith((".", "!", "?"))) >= 2:
             sentence_count += 2
-    if sentence_count >= 2:
-        return True, cont_cap
+    if sentence_count >= 2: return True, cont_cap
 
     return False, cont_cap
-
 
 def _col0_text_x0(
     row_idx: int,
@@ -435,11 +392,9 @@ def _col0_text_x0(
     page: Page | None,
 ) -> tuple[float | None, float | None, bool]:
     """Return (text_x0, cell_x0, is_bold) for column 0 of body row ``row_idx``."""
-    if row_idx >= len(cells) or not cells[row_idx] or len(cells[row_idx][0]) != 4:
-        return None, None, False
+    if row_idx >= len(cells) or not cells[row_idx] or len(cells[row_idx][0]) != 4: return None, None, False
     cb = cells[row_idx][0]
-    if page is None or not page.blocks:
-        return cb[0], cb[0], False
+    if page is None or not page.blocks: return cb[0], cb[0], False
     inside = [
         b
         for b in page.blocks
@@ -449,24 +404,18 @@ def _col0_text_x0(
         and (b.bbox[1] + b.bbox[3]) / 2.0 >= cb[1] - 2.0
         and (b.bbox[1] + b.bbox[3]) / 2.0 <= cb[3] + 2.0
     ]
-    if not inside:
-        return cb[0], cb[0], False
+    if not inside: return cb[0], cb[0], False
     text_x0 = min(b.bbox[0] for b in inside)
     is_bold = any(b.bold for b in inside)
     return text_x0, cb[0], is_bold
 
-
 def _merge_label_wrap(prev_label: str, cont_label: str) -> str:
     p = prev_label.rstrip()
     q = cont_label.strip()
-    if not p:
-        return q
-    if not q:
-        return p
-    if p.endswith("-") and len(p) >= 2 and p[-2].isalpha() and q[0].islower():
-        return p[:-1] + q
+    if not p: return q
+    if not q: return p
+    if p.endswith("-") and len(p) >= 2 and p[-2].isalpha() and q[0].islower(): return p[:-1] + q
     return f"{p} {q}"
-
 
 def _should_merge_midrow_wrap(
     prev_row: list[str],
@@ -476,23 +425,16 @@ def _should_merge_midrow_wrap(
     nxt_cells0: list[list[float]],
     nxt_page: Page | None,
 ) -> bool:
-    if not nxt_row0 or not (nxt_row0[0] or "").strip():
-        return False
-    if any((c or "").strip() for c in nxt_row0[1:]):
-        return False
+    if not nxt_row0 or not (nxt_row0[0] or "").strip(): return False
+    if any((c or "").strip() for c in nxt_row0[1:]): return False
     c0 = nxt_row0[0].strip()
     p0 = (prev_row[0] or "").strip()
-    if not p0:
-        return False
-    if _SUMMARY_RE.match(c0) or _FOOTER_RE.match(c0):
-        return False
-    if _SUMMARY_RE.match(p0) or _FOOTER_RE.match(p0):
-        return False
+    if not p0: return False
+    if _SUMMARY_RE.match(c0) or _FOOTER_RE.match(c0): return False
+    if _SUMMARY_RE.match(p0) or _FOOTER_RE.match(p0): return False
     prev_has_vals = any((c or "").strip() for c in prev_row[1:])
-    if not prev_has_vals and not _WRAP_CONT_END_RE.search(p0):
-        return False
-    if _WRAP_CONT_START_RE.match(c0) or _WRAP_CONT_END_RE.search(p0):
-        return True
+    if not prev_has_vals and not _WRAP_CONT_END_RE.search(p0): return False
+    if _WRAP_CONT_START_RE.match(c0) or _WRAP_CONT_END_RE.search(p0): return True
     # Also allow non-bold deeper-indented continuation directly after a valued row
     nx0, ncell_x0, nxt_bold = _col0_text_x0(0, [nxt_cells0], nxt_page)
     px0, pcell_x0, _ = _col0_text_x0(0, [prev_cells], prev_page)
@@ -506,7 +448,6 @@ def _should_merge_midrow_wrap(
     ):
         return True
     return False
-
 
 def _attempt_stitch(
     doc: Document,
@@ -522,8 +463,7 @@ def _attempt_stitch(
     body_fs: float,
 ) -> tuple[bool, list[list[str]], list[list[list[float]]], str | None]:
     """Check whether ``nxt_part`` cleanly continues ``last_part`` across a page break."""
-    if not _columns_compatible(last_part, nxt_part):
-        return False, [], [], None
+    if not _columns_compatible(last_part, nxt_part): return False, [], [], None
 
     blocked, cont_cap = _has_barrier(
         doc,
@@ -536,8 +476,7 @@ def _attempt_stitch(
         heading_nodes_by_page,
         body_fs,
     )
-    if blocked:
-        return False, [], [], None
+    if blocked: return False, [], [], None
 
     # Combine raw rows of nxt_part ([nxt.headers] + nxt.rows) to decide header strip vs body wrap
     nxt_raw_hdr = [str(c or "") for c in (nxt_part.raw_table.headers or ())]
@@ -577,11 +516,9 @@ def _attempt_stitch(
         else:
             cand_rows = nxt_all_rows[1:]
             cand_cells = nxt_all_cells[1:] if nxt_all_cells else []
-    else:
-        return False, [], [], None
+    else: return False, [], [], None
 
-    if not cand_rows:
-        return False, [], [], None
+    if not cand_rows: return False, [], [], None
 
     # Merge mid-row page-break continuation label onto last accumulated body row if triggered
     if acc_body_rows and cand_rows:
@@ -618,7 +555,6 @@ def _attempt_stitch(
 
     return True, cand_rows, cand_cells, cont_cap
 
-
 def stitch_tables(
     doc: Document,
     *,
@@ -628,8 +564,7 @@ def stitch_tables(
     if doc.format == "PDF" and doc.__dict__.get("_lazy_pdf_bytes"):
         from ..ingest.pdf import materialize_pages
         materialize_pages(doc, None)
-    if not doc.tables:
-        return []
+    if not doc.tables: return []
 
     pages_by_num = {p.number: p for p in doc.pages}
     has_nonsparse = any(not p.sparse for p in doc.pages)
@@ -652,8 +587,7 @@ def stitch_tables(
     tree = section_tree if section_tree is not None else build_tree(doc)
     heading_nodes_by_page: dict[int, list[SectionNode]] = {}
     for n in iter_nodes(tree):
-        if n.level == 0:
-            continue
+        if n.level == 0: continue
         heading_nodes_by_page.setdefault(n.page_start, []).append(n)
 
     parts = [_to_part(i, t) for i, t in enumerate(doc.tables)]
@@ -670,8 +604,7 @@ def stitch_tables(
     consumed_src: set[int] = set()
 
     for pt in parts:
-        if pt.src_idx in consumed_src:
-            continue
+        if pt.src_idx in consumed_src: continue
         consumed_src.add(pt.src_idx)
 
         acc_headers = [list(r) for r in pt.header_rows]
@@ -689,17 +622,13 @@ def stitch_tables(
         cur_last = pt
         while True:
             pg_list = parts_by_page.get(cur_last.page_number, ())
-            if not pg_list or pg_list[-1].src_idx != cur_last.src_idx:
-                break  # not the last table on this page
+            if not pg_list or pg_list[-1].src_idx != cur_last.src_idx: break  # not the last table on this page
             nxt_pg = next_active_page.get(cur_last.page_number)
-            if nxt_pg is None or nxt_pg != cur_last.page_number + 1:
-                break
+            if nxt_pg is None or nxt_pg != cur_last.page_number + 1: break
             nxt_list = parts_by_page.get(nxt_pg, ())
-            if not nxt_list:
-                break
+            if not nxt_list: break
             nxt_cand = nxt_list[0]
-            if nxt_cand.src_idx in consumed_src:
-                break
+            if nxt_cand.src_idx in consumed_src: break
 
             ok, add_rows, add_cells, cap = _attempt_stitch(
                 doc,
@@ -714,8 +643,7 @@ def stitch_tables(
                 heading_nodes_by_page,
                 body_fs,
             )
-            if not ok:
-                break
+            if not ok: break
 
             consumed_src.add(nxt_cand.src_idx)
             acc_rows.extend(list(r) for r in add_rows)

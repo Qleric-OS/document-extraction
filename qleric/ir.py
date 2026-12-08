@@ -17,22 +17,13 @@ from .layout.tree import SectionNode, build_tree, iter_nodes
 _LIST_OR_NUM_START_RE = re.compile(r"^(?:\d+[.)]|\([a-zA-Z0-9]{1,3}\)|[-*•▪])\s+")
 _PAGE_NUM_RE = re.compile(r"^(?:\d{1,4}|page\s+\d+(?:\s+of\s+\d+)?)$", re.I)
 
-
 def _norm_key(s: str) -> str:
     return re.sub(r"[^a-z0-9]+", " ", (s or "").lower()).strip()
 
-
-def _box_union(
-    a: tuple[float, float, float, float],
-    b: tuple[float, float, float, float],
-) -> tuple[float, float, float, float]:
-    return (
-        round(min(a[0], b[0]), 2),
-        round(min(a[1], b[1]), 2),
-        round(max(a[2], b[2]), 2),
-        round(max(a[3], b[3]), 2),
-    )
-
+def _box_union(a: tuple[float, float, float, float],
+               b: tuple[float, float, float, float]) -> tuple[float, float, float, float]:
+    return (round(min(a[0], b[0]), 2), round(min(a[1], b[1]), 2),
+            round(max(a[2], b[2]), 2), round(max(a[3], b[3]), 2))
 
 def _table_bbox(tbl: Table) -> tuple[float, float, float, float] | None:
     rects = [c for row in (tbl.cells or ()) for c in row if len(c) == 4]
@@ -40,13 +31,8 @@ def _table_bbox(tbl: Table) -> tuple[float, float, float, float] | None:
         rects.extend(c for c in tbl.header_cells if len(c) == 4)
     if not rects:
         return None
-    return (
-        round(min(r[0] for r in rects), 2),
-        round(min(r[1] for r in rects), 2),
-        round(max(r[2] for r in rects), 2),
-        round(max(r[3] for r in rects), 2),
-    )
-
+    return (round(min(r[0] for r in rects), 2), round(min(r[1] for r in rects), 2),
+            round(max(r[2] for r in rects), 2), round(max(r[3] for r in rects), 2))
 
 def _serialize_sections(node: SectionNode) -> list[dict[str, Any]]:
     out: list[dict[str, Any]] = []
@@ -64,13 +50,8 @@ def _serialize_sections(node: SectionNode) -> list[dict[str, Any]]:
         })
     return out
 
-
-def _serialize_table(
-    tbl: Table,
-    section_id: str | None,
-    t_idx: int,
-    bbox: tuple[float, float, float, float] | None = None,
-) -> dict[str, Any]:
+def _serialize_table(tbl: Table, section_id: str | None, t_idx: int,
+                     bbox: tuple[float, float, float, float] | None = None) -> dict[str, Any]:
     bb = bbox if bbox is not None else _table_bbox(tbl)
     return {
         "kind": "table",
@@ -82,7 +63,6 @@ def _serialize_table(
         "rows": [list(r) for r in tbl.rows],
     }
 
-
 def _is_real_unboxed_table(tbl: Table) -> bool:
     """Reject borderless two-column prose mis-segments from word-table heuristics."""
     if len(tbl.rows) < 2 or len(tbl.headers) < 2:
@@ -91,31 +71,18 @@ def _is_real_unboxed_table(tbl: Table) -> bool:
         hs = (h or "").strip()
         if len(hs) > 45 or len(hs.split()) > 6:
             return False
-    cell_lens = [
-        len(c.strip())
-        for row in tbl.rows
-        for c in row
-        if c and c.strip()
-    ]
+    cell_lens = [len(c.strip()) for row in tbl.rows for c in row if c and c.strip()]
     if not cell_lens or median(cell_lens) > 32:
         return False
     if len(tbl.headers) >= 3:
         return True
-    non_first = [
-        c.strip()
-        for row in tbl.rows
-        for c in row[1:]
-        if c and c.strip()
-    ]
+    non_first = [c.strip() for row in tbl.rows for c in row[1:] if c and c.strip()]
     if not non_first:
         return False
     digit_hits = sum(1 for c in non_first if any(ch.isdigit() for ch in c))
     return digit_hits >= 0.30 * len(non_first)
 
-
-def _normalize_blocks_for_tables(
-    blocks: Sequence[TextBlock],
-) -> list[tuple[TextBlock, str, set[str]]]:
+def _normalize_blocks_for_tables(blocks: Sequence[TextBlock]) -> list[tuple[TextBlock, str, set[str]]]:
     out: list[tuple[TextBlock, str, set[str]]] = []
     for blk in blocks:
         bn = _norm_key(blk.text)
@@ -123,7 +90,6 @@ def _normalize_blocks_for_tables(
             continue
         out.append((blk, bn, set(bn.split())))
     return out
-
 
 def _ground_unboxed_table_bbox(
     tbl: Table,
@@ -175,7 +141,6 @@ def _ground_unboxed_table_bbox(
         return None
     return (round(x0, 2), round(y0, 2), round(x1, 2), round(y1, 2))
 
-
 def _match_heading(
     text: str,
     page_headings: Sequence[tuple[str, SectionNode]],
@@ -193,7 +158,6 @@ def _match_heading(
             if nk in hnk or hnk in nk:
                 return node
     return title_only_lookup.get(nk)
-
 
 def _can_merge_para(
     cur: list[TextBlock],
@@ -213,7 +177,6 @@ def _can_merge_para(
     if _LIST_OR_NUM_START_RE.match(nt):
         return False
     return True
-
 
 def _insert_table_index(
     ordered: list[TextBlock],
@@ -240,7 +203,6 @@ def _insert_table_index(
         if b.bbox[1] >= ty0 - 2.0:
             return idx
     return len(ordered)
-
 
 def to_ir(doc: Document) -> dict[str, Any]:
     """Build a stateless, JSON-serializable DocumentIR with cell/block provenance."""
@@ -435,16 +397,13 @@ def to_ir(doc: Document) -> dict[str, Any]:
         "tables": tables_out,
     }
 
-
 def _fmt_cite(page_number: int, bbox: list[float]) -> str:
     if bbox and len(bbox) == 4:
         return f"[p.{page_number} @ {bbox[0]:.1f},{bbox[1]:.1f},{bbox[2]:.1f},{bbox[3]:.1f}]"
     return f"[p.{page_number}]"
 
-
 def _md_cell(s: str) -> str:
     return " ".join((s or "").split()).replace("|", "\\|")
-
 
 def to_markdown(doc: Document, *, citations: bool = True) -> str:
     """Render DocumentIR cleanly to deterministic Markdown with optional bbox cites."""

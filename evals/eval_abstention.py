@@ -73,10 +73,21 @@ def _check_exact_grounded(res_entry: dict, doc: Document) -> bool:
     val = res_entry.get("value")
     if val is None:
         return True
-    verb = res_entry.get("verbatim") or ""
-    parts = [p.strip() for p in verb.split(" ; ") if p.strip()]
+    if not res_entry.get("grounded"):
+        return False
     use_exact = str(res_entry.get("source", "")).startswith("llm")
-    return bool(res_entry.get("grounded")) and bool(parts) and (
+    spans = res_entry.get("spans")
+    if isinstance(spans, list) and spans:
+        return all(bool(grounding.locate(str(s), doc.pages, exact=use_exact)) for s in spans)
+    verb = res_entry.get("verbatim") or ""
+    nl_parts = [p.strip() for p in verb.splitlines() if p.strip()]
+    if len(nl_parts) > 1:
+        parts: list[str] = []
+        for p in nl_parts:
+            parts.extend([x.strip() for x in p.split(" ; ") if x.strip()])
+    else:
+        parts = [p.strip() for p in verb.split(" ; ") if p.strip()]
+    return bool(parts) and (
         bool(grounding.locate(verb, doc.pages, exact=use_exact))
         or all(grounding.locate(p, doc.pages, exact=use_exact) for p in parts)
     )

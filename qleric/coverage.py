@@ -105,17 +105,12 @@ class CoverageLedger:
 
     @property
     def uninspected_pages(self) -> list[int]:
-        return sorted(
-            p for p, st in self.page_states.items()
-            if st not in _INSPECTED_STATES and st not in _SKIPPED_STATES
-        )
+        return sorted(p for p, st in self.page_states.items()
+                      if st not in _INSPECTED_STATES and st not in _SKIPPED_STATES)
 
     @property
     def readable_pages(self) -> list[int]:
-        return sorted(
-            p for p, st in self.page_states.items()
-            if st not in _SKIPPED_STATES
-        )
+        return sorted(p for p, st in self.page_states.items() if st not in _SKIPPED_STATES)
 
     @property
     def pages_inspected(self) -> int:
@@ -126,9 +121,7 @@ class CoverageLedger:
         readable = len(self.readable_pages)
         if readable == 0:
             return 1.0 if not self.low_quality_scan_pages and not self.uninspected_visual_pages else 0.0
-        inspected_readable = sum(
-            1 for p in self.readable_pages if self.page_states.get(p) in _INSPECTED_STATES
-        )
+        inspected_readable = sum(1 for p in self.readable_pages if self.page_states.get(p) in _INSPECTED_STATES)
         return round(inspected_readable / readable, 4)
 
     def mark_pages(self, pages: Sequence[int], state: str, *, promote_only: bool = True) -> None:
@@ -142,24 +135,18 @@ class CoverageLedger:
         }
         for pno in pages:
             cur = self.page_states.get(pno, UNINSPECTED_NOT_RUN)
-            if cur in _SKIPPED_STATES:
-                continue
-            if not promote_only or rank.get(state, 0) >= rank.get(cur, 0):
+            if cur not in _SKIPPED_STATES and (not promote_only or rank.get(state, 0) >= rank.get(cur, 0)):
                 self.page_states[pno] = state
 
     def mark_error_if_uninspected(self, pages: Sequence[int]) -> None:
         for pno in pages:
-            cur = self.page_states.get(pno, UNINSPECTED_NOT_RUN)
-            if cur in _SKIPPED_STATES or cur in _INSPECTED_STATES:
-                continue
-            self.page_states[pno] = UNINSPECTED_ERROR
+            if self.page_states.get(pno, UNINSPECTED_NOT_RUN) not in _SKIPPED_STATES | _INSPECTED_STATES:
+                self.page_states[pno] = UNINSPECTED_ERROR
 
     def mark_budget_cap_if_uninspected(self, pages: Sequence[int]) -> None:
         for pno in pages:
-            cur = self.page_states.get(pno, UNINSPECTED_NOT_RUN)
-            if cur in _SKIPPED_STATES or cur in _INSPECTED_STATES:
-                continue
-            self.page_states[pno] = UNINSPECTED_BUDGET_CAP
+            if self.page_states.get(pno, UNINSPECTED_NOT_RUN) not in _SKIPPED_STATES | _INSPECTED_STATES:
+                self.page_states[pno] = UNINSPECTED_BUDGET_CAP
 
     def classify_abstention(
         self,
@@ -183,35 +170,24 @@ class CoverageLedger:
             return UNVERIFIED_VISUAL_GAP
         if self.external_gaps:
             cand_set = set(field_candidate_pages or self.field_candidate_pages.get(field_spec.get("name", ""), ()))
-            f_text = " ".join(
-                [str(field_spec.get("hint") or "")]
-                + [str(a) for a in (field_spec.get("retrieve") or ())]
-                + [str(a) for a in (field_spec.get("anchors") or ())]
-            ).lower()
+            f_text = " ".join([str(field_spec.get("hint") or "")] + [str(a) for a in (field_spec.get("retrieve") or ())]
+                              + [str(a) for a in (field_spec.get("anchors") or ())]).lower()
             f_stems = {w[:5] for w in _STEM5_RE.findall(f_text)} - {"agree", "secti", "under", "other", "quote", "exact"}
             for gap in self.external_gaps:
-                if cand_set and gap.get("citing_page") in cand_set:
-                    return EXTERNAL_DEPENDENCY_GAP
                 g_stems = {w[:5] for w in _STEM5_RE.findall(str(gap.get("citing_verbatim") or "").lower())}
-                if f_stems and (f_stems & g_stems):
+                if (cand_set and gap.get("citing_page") in cand_set) or (f_stems and f_stems & g_stems):
                     return EXTERNAL_DEPENDENCY_GAP
         return CERTIFIED_ABSENT
 
     def as_dict(self) -> dict[str, Any]:
         return {
-            "mode": self.mode,
-            "pages_total": self.pages_total,
-            "pages_inspected": self.pages_inspected,
-            "coverage_ratio": self.coverage_ratio,
-            "uninspected_pages": self.uninspected_pages,
+            "mode": self.mode, "pages_total": self.pages_total, "pages_inspected": self.pages_inspected,
+            "coverage_ratio": self.coverage_ratio, "uninspected_pages": self.uninspected_pages,
             "low_quality_scan_pages": list(self.low_quality_scan_pages),
             "uninspected_visual_pages": list(self.uninspected_visual_pages),
-            "chunks_total": self.chunks_total,
-            "chunks_screened": self.chunks_screened,
-            "budget_exceeded": self.budget_exceeded,
-            "max_cost_usd": self.max_cost_usd,
-            "cost_usd": round(self.cost_usd, 6),
-            "wall_ms": round(self.wall_ms, 1),
+            "chunks_total": self.chunks_total, "chunks_screened": self.chunks_screened,
+            "budget_exceeded": self.budget_exceeded, "max_cost_usd": self.max_cost_usd,
+            "cost_usd": round(self.cost_usd, 6), "wall_ms": round(self.wall_ms, 1),
             "page_states": dict(self.page_states),
         }
 
@@ -235,26 +211,17 @@ def build_initial_ledger(
         except (TypeError, ValueError):
             pass
     reading_orders = ingest.get("reading_order") or ()
-    for idx, ro in enumerate(reading_orders, start=1):
-        if ro in ("ocr-low-quality", "ocr-empty"):
-            low_q.add(idx)
+    low_q |= {idx for idx, ro in enumerate(reading_orders, start=1) if ro in ("ocr-low-quality", "ocr-empty")}
 
     visual_pages: set[int] = set()
     pages_by_num = {p.number: p for p in doc.pages}
     imgs_meta = ingest.get("images") or ()
     for idx, p_img in enumerate(imgs_meta, start=1):
-        if idx in low_q or not isinstance(p_img, dict):
-            continue
         pg = pages_by_num.get(idx)
-        is_sparse_text = bool(pg is not None and (pg.sparse or len((pg.text or "").strip()) < 30))
-        if not is_sparse_text:
+        if idx in low_q or not isinstance(p_img, dict) or pg is None or not (pg.sparse or len((pg.text or "").strip()) < 30):
             continue
         for pl in p_img.get("images") or ():
-            if not isinstance(pl, dict):
-                continue
-            w = pl.get("width") or 0
-            h = pl.get("height") or 0
-            if not pl.get("icon", False) and w >= 200 and h >= 150:
+            if isinstance(pl, dict) and not pl.get("icon", False) and (pl.get("width") or 0) >= 200 and (pl.get("height") or 0) >= 150:
                 visual_pages.add(idx)
                 break
 
@@ -267,14 +234,9 @@ def build_initial_ledger(
         else:
             page_states[p.number] = UNINSPECTED_NOT_RUN
 
-    return CoverageLedger(
-        mode=mode,
-        pages_total=len(doc.pages),
-        page_states=page_states,
-        low_quality_scan_pages=sorted(low_q),
-        uninspected_visual_pages=sorted(visual_pages),
-        max_cost_usd=max_cost_usd,
-    )
+    return CoverageLedger(mode=mode, pages_total=len(doc.pages), page_states=page_states,
+        low_quality_scan_pages=sorted(low_q), uninspected_visual_pages=sorted(visual_pages),
+        max_cost_usd=max_cost_usd)
 
 
 def _split_page_blocks(
@@ -303,10 +265,8 @@ def _split_page_blocks(
                 if buf:
                     units.append("\n".join(buf))
                     buf, buf_len = [], 0
-                sents = _re.split(r"(?<=[.!?])\s+(?=[A-Z0-9(\[\"“])", ln)
                 sbuf = ""
-                for s in sents:
-                    s = s.strip()
+                for s in (x.strip() for x in _re.split(r"(?<=[.!?])\s+(?=[A-Z0-9(\[\"“])", ln)):
                     if not s:
                         continue
                     cand = f"{sbuf} {s}".strip() if sbuf else s
@@ -332,12 +292,11 @@ def _split_page_blocks(
     cur = ""
     for u in units:
         cand = f"{cur}\n\n{u}" if cur else u
-        if len(cand) <= max_block_chars and (not cur or len(cur) < 220):
-            cur = cand
-        else:
-            if cur:
-                packed.append(cur)
+        if cur and (len(cand) > max_block_chars or len(cur) >= 220):
+            packed.append(cur)
             cur = u
+        else:
+            cur = cand
     if cur:
         packed.append(cur)
     return packed
@@ -392,17 +351,9 @@ def build_overlapping_chunks(
         pnodes = by_pg.get(p.number, [])
         for raw_blk in _split_page_blocks(p, clean):
             b_idx += 1
-            norm_b = _norm_ws(raw_blk).lower()
-            h = hashlib.sha1(norm_b.encode("utf-8", errors="ignore")).hexdigest()[:12]
-            all_blocks.append(
-                MapBlock(
-                    block_id=f"B{b_idx}",
-                    page_number=p.number,
-                    text=raw_blk,
-                    node_id=_match_block_node(raw_blk, pnodes),
-                    span_hash=h,
-                )
-            )
+            all_blocks.append(MapBlock(block_id=f"B{b_idx}", page_number=p.number, text=raw_blk,
+                node_id=_match_block_node(raw_blk, pnodes),
+                span_hash=hashlib.sha1(_norm_ws(raw_blk).lower().encode("utf-8", errors="ignore")).hexdigest()[:12]))
     if not all_blocks:
         return []
 
@@ -423,13 +374,8 @@ def build_overlapping_chunks(
             cur_blocks.append(blk)
             cur_len += add_len
             idx += 1
-        chunks.append(
-            MapChunk(
-                chunk_id=cid,
-                blocks=cur_blocks,
-                pages=sorted({b.page_number for b in cur_blocks}),
-            )
-        )
+        chunks.append(MapChunk(chunk_id=cid, blocks=cur_blocks,
+                               pages=sorted({b.page_number for b in cur_blocks})))
         if idx >= n_blocks:
             break
         # Walk backwards by >= overlap_chars (min 1 full block) so no seam clause breaks
@@ -445,10 +391,7 @@ def build_overlapping_chunks(
 
 def _format_map_chunk(chunk: MapChunk, fields: Sequence[dict]) -> tuple[str, dict[str, MapBlock]]:
     bmap: dict[str, MapBlock] = {}
-    lines = ["FIELDS:"]
-    for f in fields:
-        lines.append(f"- {f['name']}: {f.get('hint', '')}")
-    lines.append("\nBLOCKS:")
+    lines = ["FIELDS:", *(f"- {f['name']}: {f.get('hint', '')}" for f in fields), "\nBLOCKS:"]
     for b in chunk.blocks:
         bmap[b.block_id.upper()] = b
         lines.append(f"[{b.block_id} | Page {b.page_number}] {_norm_ws(b.text)}")
@@ -464,12 +407,9 @@ def _parse_hit_ids(raw: Any, field_names: Sequence[str]) -> dict[str, list[str]]
     out: dict[str, list[str]] = {}
     for fn in field_names:
         vals = hits_obj.get(fn)
-        if isinstance(vals, str):
-            vals = [vals]
-        if isinstance(vals, (list, tuple)):
-            cleaned = [str(x).strip().strip("[]").upper() for x in vals if isinstance(x, str) and str(x).strip()]
-            if cleaned:
-                out[fn] = cleaned
+        vals = [vals] if isinstance(vals, str) else vals
+        if isinstance(vals, (list, tuple)) and (cleaned := [str(x).strip().strip("[]").upper() for x in vals if isinstance(x, str) and str(x).strip()]):
+            out[fn] = cleaned
     return out
 
 
@@ -509,12 +449,10 @@ def _reduce_field_group(
     inspected_pages: set[int] = set()
     for f in group_fields:
         for blk_str in ctx_by_field.get(f["name"], ()):
-            key = _norm_ws(blk_str).lower()[:160]
-            if key not in seen_txt:
+            if (key := _norm_ws(blk_str).lower()[:160]) not in seen_txt:
                 seen_txt.add(key)
                 merged_blocks.append(blk_str)
-            m_pg = _re.match(r"^\[Page\s+(\d+)\b", blk_str)
-            if m_pg:
+            if m_pg := _re.match(r"^\[Page\s+(\d+)\b", blk_str):
                 inspected_pages.add(int(m_pg.group(1)))
     if not merged_blocks:
         return
@@ -563,11 +501,7 @@ def _reduce_field_group(
         if isinstance(raw_claims, list):
             grounded_claims: list[dict] = []
             for c_item in raw_claims:
-                if not isinstance(c_item, dict):
-                    continue
-                rc = resolve_span_item(c_item, span_map) if (compact and span_map) else c_item
-                gc = ground_fn(doc, f, rc)
-                if gc:
+                if isinstance(c_item, dict) and (gc := ground_fn(doc, f, resolve_span_item(c_item, span_map) if (compact and span_map) else c_item)):
                     gc["source"] = "llm-small"
                     grounded_claims.append(gc)
             if grounded_claims:
@@ -579,21 +513,14 @@ def _reduce_field_group(
                 continue
         resolved_item = resolve_span_item(item, span_map) if (compact and span_map) else item
         res = ground_fn(doc, f, resolved_item)
-        if res:
-            res["source"] = "llm-small"
-            with reduce_lock:
-                results[f["name"]] = res
+        if not res:
+            res = {"value": None, "verbatim": resolved_item.get("verbatim") or item.get("verbatim"),
+                   "grounded": False, "source": "llm-small", "confidence": "none",
+                   "note": "unverified model output nulled", "page_number": item.get("page_number")}
         else:
-            with reduce_lock:
-                results[f["name"]] = {
-                    "value": None,
-                    "verbatim": resolved_item.get("verbatim") or item.get("verbatim"),
-                    "grounded": False,
-                    "source": "llm-small",
-                    "confidence": "none",
-                    "note": "unverified model output nulled",
-                    "page_number": item.get("page_number"),
-                }
+            res["source"] = "llm-small"
+        with reduce_lock:
+            results[f["name"]] = res
 
 
 def run_full_coverage_pass(
@@ -661,13 +588,17 @@ def run_full_coverage_pass(
         user_txt, bmap = _format_map_chunk(chunk, llm_fields)
         # 1024: 512 starves reasoning-heavy chunks (finish=length, empty content -> page drops).
         raw = chat_fn(_MAP_SYSTEM, user_txt, map_hint, model=None, max_completion=1024)
-        parsed = _parse_hit_ids(raw, field_names)
-        hits_blocks: dict[str, list[MapBlock]] = {}
-        for fn, ids in parsed.items():
-            matched = [bmap[bid] for bid in ids if bid in bmap]
-            if matched:
-                hits_blocks[fn] = matched
-        return hits_blocks
+        return {fn: matched for fn, ids in _parse_hit_ids(raw, field_names).items()
+                if (matched := [bmap[bid] for bid in ids if bid in bmap])}
+
+    def _record(ch: MapChunk, chunk_hits: dict[str, list[MapBlock]]) -> None:
+        ledger.chunks_screened += 1
+        ledger.mark_pages(ch.pages, SCREENED_MAP)
+        for fn, blks in chunk_hits.items():
+            for b in blks:
+                if (hk := (b.page_number, b.span_hash)) not in seen_hashes[fn]:
+                    seen_hashes[fn].add(hk)
+                    flagged_by_field[fn].append(b)
 
     with costs.track_costs() as tracker:
         # Phase A: Bounded rolling concurrent Map-Filter with fail-closed budget check
@@ -679,15 +610,7 @@ def run_full_coverage_pass(
                     ledger.mark_budget_cap_if_uninspected(ch.pages)
                     continue
                 try:
-                    chunk_hits = _run_chunk(ch)
-                    ledger.chunks_screened += 1
-                    ledger.mark_pages(ch.pages, SCREENED_MAP)
-                    for fn, blks in chunk_hits.items():
-                        for b in blks:
-                            hk = (b.page_number, b.span_hash)
-                            if hk not in seen_hashes[fn]:
-                                seen_hashes[fn].add(hk)
-                                flagged_by_field[fn].append(b)
+                    _record(ch, _run_chunk(ch))
                 except Exception:
                     ledger.mark_error_if_uninspected(ch.pages)
         else:
@@ -712,15 +635,7 @@ def run_full_coverage_pass(
                     for fut in done:
                         ch = pending.pop(fut)
                         try:
-                            chunk_hits = fut.result()
-                            ledger.chunks_screened += 1
-                            ledger.mark_pages(ch.pages, SCREENED_MAP)
-                            for fn, blks in chunk_hits.items():
-                                for b in blks:
-                                    hk = (b.page_number, b.span_hash)
-                                    if hk not in seen_hashes[fn]:
-                                        seen_hashes[fn].add(hk)
-                                        flagged_by_field[fn].append(b)
+                            _record(ch, fut.result())
                         except Exception:
                             ledger.mark_error_if_uninspected(ch.pages)
 
@@ -789,10 +704,9 @@ def run_full_coverage_pass(
             flen = sum(len(x) for x in ctx_by_field[f["name"]])
             if cur_batch and cur_chars + flen > 14000:
                 batches.append(cur_batch)
-                cur_batch, cur_chars = [f], flen
-            else:
-                cur_batch.append(f)
-                cur_chars += flen
+                cur_batch, cur_chars = [], 0
+            cur_batch.append(f)
+            cur_chars += flen
         if cur_batch:
             batches.append(cur_batch)
 
@@ -849,8 +763,7 @@ def run_full_coverage_pass(
                 seen_big: set[str] = set()
                 for f in big_fields:
                     for x in ctx_by_field.get(f["name"], ()):
-                        k = _norm_ws(x).lower()[:160]
-                        if k not in seen_big:
+                        if (k := _norm_ws(x).lower()[:160]) not in seen_big:
                             seen_big.add(k)
                             merged_big.append(x)
                 if merged_big:
@@ -864,10 +777,7 @@ def run_full_coverage_pass(
                     if isinstance(raw_big, dict):
                         for f in big_fields:
                             item = raw_big.get(f["name"], {})
-                            if not isinstance(item, dict):
-                                continue
-                            res_b = ground_fn(doc, f, item)
-                            if res_b:
+                            if isinstance(item, dict) and (res_b := ground_fn(doc, f, item)):
                                 res_b["source"] = "llm-big"
                                 results[f["name"]] = res_b
 

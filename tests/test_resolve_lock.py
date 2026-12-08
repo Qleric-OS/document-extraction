@@ -1,6 +1,6 @@
 """Mechanism domain-freedom lock, FieldSpec schema validation, and tie_break contract.
 
-Pack/mechanism split: mechanism modules (`core.py`, `resolve.py`, `types.py`,
+Pack/mechanism split: mechanism modules (`core.py`, `resolve/`, `types.py`,
 `layout/`, `retrieval/`, `tables/`, `span/`, `normalize/`) must never import
 `qleric.packs` or `qleric.primitives` (AST-verified), and must carry zero
 domain words.
@@ -21,16 +21,24 @@ from qleric.types import validate_fields
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 MECH_DIRS = ["layout", "retrieval", "tables", "span", "normalize", "compile", "verify"]
+MECH_SUBPKGS = ["resolve", "corpus"]
 MECH_FILES = [
-    ROOT / "qleric" / "resolve.py",
     ROOT / "qleric" / "core.py",
     ROOT / "qleric" / "types.py",
     ROOT / "qleric" / "ir.py",
     ROOT / "qleric" / "coverage.py",
+    ROOT / "qleric" / "schema.py",
+    ROOT / "qleric" / "visual.py",
+    *[
+        f
+        for d in MECH_SUBPKGS
+        for f in sorted((ROOT / "qleric" / d).glob("*.py"))
+        if f.name != "__init__.py"
+    ],
     *[
         f
         for d in MECH_DIRS
-        for f in sorted((ROOT / "qleric" / d).glob("*.py"))
+        for f in sorted((ROOT / "qleric" / d).rglob("*.py"))
         if f.name != "__init__.py"
     ],
 ]

@@ -5,13 +5,7 @@ from collections import Counter
 import math
 import re
 
-_LIGATURES = {
-    "ﬁ": "fi",
-    "ﬂ": "fl",
-    "ﬀ": "ff",
-    "ﬃ": "ffi",
-    "ﬄ": "ffl",
-}
+_LIGATURES = {"ﬁ": "fi", "ﬂ": "fl", "ﬀ": "ff", "ﬃ": "ffi", "ﬄ": "ffl"}
 
 _LIG_TRANS = str.maketrans(_LIGATURES)
 _DEHYPHEN_RE = re.compile(r"(?<=[A-Za-z])-\s*\n\s*(?=[A-Za-z])")
@@ -20,12 +14,9 @@ _WS_RE = re.compile(r"\s+")
 _NUM_TOK = re.compile(r"(?<![a-z])\$?\d[\d,]*(?:\.\d+)?(?![a-z])")
 _OCR_SKIP_TOK = re.compile(r"^(?:[$€£]?\d|[a-z]-?\d+$|\d+(?:st|nd|rd|th)$|\d+-[a-z]+$)")
 _OCR_HOMO_TRANS = str.maketrans({"0": "o", "1": "l", "i": "l", "5": "s"})
-_NEG_WORDS = frozenset({
-    "not", "no", "never", "neither", "nor", "without", "none",
-    "cannot", "can't", "won't", "shan't", "don't", "doesn't",
-    "didn't", "isn't", "aren't", "wasn't", "weren't",
-})
-
+_NEG_WORDS = frozenset({"not", "no", "never", "neither", "nor", "without", "none",
+                        "cannot", "can't", "won't", "shan't", "don't", "doesn't",
+                        "didn't", "isn't", "aren't", "wasn't", "weren't"})
 
 def normalize_text_for_matching(text: str) -> str:
     """Normalize text to handle PDF extraction quirks (ligatures, hyphenation, whitespace)."""
@@ -35,7 +26,6 @@ def normalize_text_for_matching(text: str) -> str:
     text = _DEHYPHEN_RE.sub("", text)  # de-hyphenate word breaks
     text = _WS_RE.sub(" ", text)
     return text.strip().lower()
-
 
 def _norm_page_text(page) -> str:
     """Normalize page text once and cache on immutable Page objects."""
@@ -48,7 +38,6 @@ def _norm_page_text(page) -> str:
     text = page.text if hasattr(page, "text") else page.get("text", "")
     return normalize_text_for_matching(text)
 
-
 def _norm_blocks_text(page) -> str:
     """Normalize native page.blocks text once and cache on Page objects (covers table-excluded regions)."""
     if not hasattr(page, "blocks") or not page.blocks:
@@ -59,7 +48,6 @@ def _norm_blocks_text(page) -> str:
         if hasattr(page, "__dict__"):
             page.__dict__["_norm_blocks_cache"] = cached
     return cached
-
 
 def _exact_in(norm_needle: str, norm_haystack: str) -> bool:
     """True if norm_needle occurs in norm_haystack without splitting a numeric token."""
@@ -89,10 +77,8 @@ def _exact_in(norm_needle: str, norm_haystack: str) -> bool:
             return True
         start = idx + 1
 
-
 def _neg_set(words: list[str]) -> set[str]:
     return {w.strip(".,;:!?()[]{}\"'") for w in words} & _NEG_WORDS
-
 
 def _norm_page_words(page, norm_text: str) -> list[str]:
     """Tokenize normalized page text once and cache on Page objects."""
@@ -104,7 +90,6 @@ def _norm_page_words(page, norm_text: str) -> list[str]:
         return cached
     return norm_text.split()
 
-
 def _norm_page_word_set(page, h_words: list[str] | None) -> frozenset[str] | None:
     """Cache normalized page token set on Page objects for fast overlap pre-checks."""
     if h_words is None or not (hasattr(page, "__dict__") and hasattr(page, "text")):
@@ -115,15 +100,9 @@ def _norm_page_word_set(page, h_words: list[str] | None) -> frozenset[str] | Non
         page.__dict__["_norm_word_set_cache"] = cached
     return cached
 
-
-def _fuzzy_norm_exists(
-    norm_needle: str,
-    norm_haystack: str,
-    threshold: float = 0.85,
-    *,
-    h_words: list[str] | None = None,
-    h_word_set: frozenset[str] | None = None,
-) -> bool:
+def _fuzzy_norm_exists(norm_needle: str, norm_haystack: str, threshold: float = 0.85, *,
+                       h_words: list[str] | None = None,
+                       h_word_set: frozenset[str] | None = None) -> bool:
     """Bounded-window word overlap on already-normalized strings."""
     if not norm_needle or not norm_haystack:
         return False
@@ -172,17 +151,11 @@ def _fuzzy_norm_exists(
             del counts[drop_tok]
     return False
 
-
 def fuzzy_text_exists(needle: str, haystack: str, threshold: float = 0.85) -> bool:
     """True if needle is in haystack: exact normalized match or bounded-window word overlap >= threshold."""
     if not needle or not haystack:
         return False
-    return _fuzzy_norm_exists(
-        normalize_text_for_matching(needle),
-        normalize_text_for_matching(haystack),
-        threshold,
-    )
-
+    return _fuzzy_norm_exists(normalize_text_for_matching(needle), normalize_text_for_matching(haystack), threshold)
 
 def normalize_ocr_homoglyphs(text: str) -> str:
     """Fold confined alphabetic-word OCR homoglyphs (0->o, 1/i/l->l, 5->s).
@@ -217,7 +190,6 @@ def normalize_ocr_homoglyphs(text: str) -> str:
     if pos < len(text):
         out.append(text[pos:])
     return "".join(out)
-
 
 def _ocr_exact_in(raw_norm_needle: str, raw_norm_haystack: str) -> bool:
     """Homoglyph-tolerant exact match enforcing original numeric and negation lock."""
@@ -260,7 +232,6 @@ def _ocr_exact_in(raw_norm_needle: str, raw_norm_haystack: str) -> bool:
             if nums_ok and _neg_set(folded_slice.split()) == needle_negs:
                 return True
         start = idx + 1
-
 
 def _fuzzy_ocr_exists(raw_norm_needle: str, raw_norm_haystack: str, threshold: float = 0.85) -> bool:
     """Bounded-window OCR-tolerant word overlap with unfolded numeric & folded negation locks."""
@@ -317,7 +288,6 @@ def _fuzzy_ocr_exists(raw_norm_needle: str, raw_norm_haystack: str, threshold: f
             del counts[drop_tok]
     return False
 
-
 def _context_score(context: str, norm_text: str, threshold: float, *, exact: bool) -> tuple[int, int, float]:
     """Rank matching pages by full-context match, matching line count, and token overlap."""
     norm_ctx = normalize_text_for_matching(context)
@@ -333,7 +303,6 @@ def _context_score(context: str, norm_text: str, threshold: float, *, exact: boo
     ctx_words = set(norm_ctx.split())
     overlap = len(ctx_words & set(norm_text.split())) / max(len(ctx_words), 1)
     return (full_hit, line_hits, overlap)
-
 
 def locate(needle: str, pages: list, threshold: float = 0.85, *, exact: bool = False,
            context: str | None = None, ocr_tolerant: bool = False) -> dict | None:

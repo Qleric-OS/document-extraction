@@ -22,7 +22,6 @@ _YEAR_ONLY = _re.compile(r"^\(?\d{4}\)?$")
 _FUSE_CAP = 4  # max leading rows absorbed into the header block
 _FUSE_WORDS = 7  # fused cells are labels, not sentences
 
-
 def _is_data_row(row: list[str] | None) -> bool:
     """A row carries values (not header text) if any cell does.
 
@@ -33,22 +32,16 @@ def _is_data_row(row: list[str] | None) -> bool:
     A row of nothing but years ('2011', '2010') labels columns.
     """
     cells = [(c or "").strip() for c in (row or []) if (c or "").strip()]
-    if not cells:
-        return False
-    if all(_YEAR_ONLY.match(c) for c in cells):
-        return False
+    if not cells: return False
+    if all(_YEAR_ONLY.match(c) for c in cells): return False
     for c in cells:
-        if _MONEY_RE.search(c):
-            return True
-        if _NUMERIC_TOK.match(c) and not _YEAR_ONLY.match(c):
-            return True
+        if _MONEY_RE.search(c): return True
+        if _NUMERIC_TOK.match(c) and not _YEAR_ONLY.match(c): return True
         bare = _re.sub(r"\([^()]*\)", "", c)
         toks = [t for t in _re.split(r"\s+", bare)
                 if _NUMERIC_TOK.match(t) and not _YEAR_ONLY.match(t)]
-        if len(toks) >= 2:
-            return True
+        if len(toks) >= 2: return True
     return False
-
 
 def _fuse_leading(heads: list[str], rows: list[list[str]]) -> tuple[list[str], int]:
     """Stack leading non-data rows into per-column header text.
@@ -60,19 +53,14 @@ def _fuse_leading(heads: list[str], rows: list[list[str]]) -> tuple[list[str], i
     row). Fused cells are labels (<= _FUSE_WORDS words), never prose.
     Returns (stacked heads, n fused).
     """
-    if not heads or not any(h.strip() for h in heads):
-        return heads, 0
-    if not any(_is_data_row(r) for r in rows):
-        return heads, 0
+    if not heads or not any(h.strip() for h in heads): return heads, 0
+    if not any(_is_data_row(r) for r in rows): return heads, 0
     stacked = list(heads)
     n = 0
     for r in rows[:_FUSE_CAP]:
-        if len(r) != len(heads) or _is_data_row(r):
-            break
-        if not any((c or "").strip() for c in r):
-            break
-        if any(len((c or "").split()) > _FUSE_WORDS for c in r):
-            break  # prose sentence, not a header label
+        if len(r) != len(heads) or _is_data_row(r): break
+        if not any((c or "").strip() for c in r): break
+        if any(len((c or "").split()) > _FUSE_WORDS for c in r): break  # prose sentence, not a header label
         stacked = [((h or "") + " " + (c or "")).strip() for h, c in zip(stacked, r)]
         n += 1
     return stacked, n
@@ -87,88 +75,63 @@ _SIGNED_NUM_RE = _re.compile(r"^[+-]?\(?[\d,]+(?:\.\d+)?\)?$")
 _COMP_HDR_SPLIT_RE = _re.compile(r"\s*[/&]\s*")
 _COMP_VAL_SPLIT_RE = _re.compile(r"\s*(?:@|×|(?<=\d)\s*x\s*(?=[$€£¥A-Z\d])|/)\s*")
 
-
 def _is_value_cell(c: str | None) -> bool:
     """True when cell text carries an actual numeric datum (never bare years, dates, or unit captions)."""
     s = (c or "").strip()
-    if not s or not _re.search(r"\d", s):
-        return False
-    if _YEAR_TOKEN_RE.fullmatch(s) or _YEAR_ONLY.match(s) or _PERIOD_RE.search(s):
-        return False
-    if _re.fullmatch(r"\(\d{1,2}\)", s):
-        return False  # footnote marker like (1)
-    if _re.search(r"[$£€¥]\s*\d|\d[\d,.]*\s*%|\b(?:USD|EUR|GBP)\s*[\d,]+", s):
-        return True
-    if _SIGNED_NUM_RE.match(s) and not _re.fullmatch(r"\(?\d{4}\)?", s):
-        return True
-    if _UNIT_VAL_RE.match(s):
-        return True
+    if not s or not _re.search(r"\d", s): return False
+    if _YEAR_TOKEN_RE.fullmatch(s) or _YEAR_ONLY.match(s) or _PERIOD_RE.search(s): return False
+    if _re.fullmatch(r"\(\d{1,2}\)", s): return False  # footnote marker like (1)
+    if _re.search(r"[$£€¥]\s*\d|\d[\d,.]*\s*%|\b(?:USD|EUR|GBP)\s*[\d,]+", s): return True
+    if _SIGNED_NUM_RE.match(s) and not _re.fullmatch(r"\(?\d{4}\)?", s): return True
+    if _UNIT_VAL_RE.match(s): return True
     return False
-
 
 def _is_value_headed(heads: list[str], rows: list[list[str]], groups: list, label_names: list[str]) -> bool:
     """Detect value-headed tables where row 0 already carries data rather than column names."""
-    if not heads or len(heads) < 2 or not rows:
-        return False
+    if not heads or len(heads) < 2 or not rows: return False
     h0 = (heads[0] or "").strip()
-    if not h0 or _is_value_cell(h0):
-        return False
-    if _SUMMARY_RE.match(_re.sub(r"\([^()]*\)", "", h0)) or _FOOTER_RE.search(h0):
-        return False
-    if any(_PERIOD_RE.search(h or "") or _YEAR_TOKEN_RE.search(h or "") for h in heads):
-        return False
+    if not h0 or _is_value_cell(h0): return False
+    if _SUMMARY_RE.match(_re.sub(r"\([^()]*\)", "", h0)) or _FOOTER_RE.search(h0): return False
+    if any(_PERIOD_RE.search(h or "") or _YEAR_TOKEN_RE.search(h or "") for h in heads): return False
     measure_syns = [syn for g, syns in groups if g not in label_names for syn in syns]
-    if any(syn in (h or "").lower() for h in heads[1:] for syn in measure_syns):
-        return False
+    if any(syn in (h or "").lower() for h in heads[1:] for syn in measure_syns): return False
     val_cols = [j for j in range(1, len(heads)) if _is_value_cell(heads[j])]
-    if not val_cols:
-        return False
+    if not val_cols: return False
     # Currency/percent rows with '$' or '%' in row 0 must also repeat '$' or '%' in row 1
     # to distinguish true data row-0 (Quantum) from mis-tagged financial statement headers (UNM_2014).
     for j in val_cols:
         hj = (heads[j] or "").strip()
         r0j = (rows[0][j] if j < len(rows[0]) else "").strip()
-        if hj.startswith("$") and not r0j.startswith("$"):
-            return False
-        if hj.endswith("%") and not r0j.endswith("%"):
-            return False
+        if hj.startswith("$") and not r0j.startswith("$"): return False
+        if hj.endswith("%") and not r0j.endswith("%"): return False
     for j in val_cols:
         col_vals = [r[j] if j < len(r) else "" for r in rows]
-        if any(_is_value_cell(v) for v in col_vals):
-            return True
+        if any(_is_value_cell(v) for v in col_vals): return True
     # Also promote compact 2-column key-value spec tables whose row 0 holds a unit/numeric datum
-    if len(heads) == 2 and len(h0) <= 80 and len(rows) <= 10 and any(len((r[0] or "").strip()) > 0 for r in rows):
-        return True
+    if len(heads) == 2 and len(h0) <= 80 and len(rows) <= 10 and any(len((r[0] or "").strip()) > 0 for r in rows): return True
     return False
-
 
 def _norm_key(s: str | None) -> str:
     """Deterministic output-key slug: lowercase, non-alnum runs to one _."""
     return _re.sub(r"[^a-z0-9]+", "_", (s or "").lower()).strip("_")
-
 
 def _series_key(stacked_j: str, stacked: list[str], j: int) -> str:
     """Per-column key for a series member: date token, else year token,
     else nearest-left year + own header, else own header text."""
     s = stacked_j or ""
     m = _PERIOD_RE.search(s)
-    if m:
-        return _norm_key(m.group(0))
+    if m: return _norm_key(m.group(0))
     y = _YEAR_TOKEN_RE.search(s)
-    if y:
-        return y.group(1)
+    if y: return y.group(1)
     for k in range(j - 1, -1, -1):
         ly = _YEAR_TOKEN_RE.search(stacked[k] or "")
-        if ly:
-            return _norm_key(ly.group(1) + " " + s)
+        if ly: return _norm_key(ly.group(1) + " " + s)
     return _norm_key(s)
-
 
 def _money_frac(cells: list[str]) -> float:
     """Share of non-empty body cells carrying money/numeric content."""
     vals = [(c or "").strip() for c in cells if (c or "").strip()]
-    if not vals:
-        return 0.0
+    if not vals: return 0.0
     return sum(1 for c in vals
                if _MONEY_RE.search(c) or _NUMERIC_TOK.match(c)) / len(vals)
 def _text_heavy(cells: list[str]) -> bool:
@@ -178,27 +141,19 @@ def _text_heavy(cells: list[str]) -> bool:
                               if not (_MONEY_RE.search(c)
                                       or _NUMERIC_TOK.match(c))) / len(vals) >= 0.5
 
-
 def _label_like(cells: list[str], s0: str, groups: list, label_names: list[str]) -> bool:
     """Positional-label test for the first column: mostly text (Electric),
     all years (2015 row labels), or lettered but unanchored (5.55% Notes).
     Year-token headers and measure synonyms stay measures, not labels.
     """
     vals = [(c or "").strip() for c in cells if (c or "").strip()]
-    if not vals:
-        return False
-    if _text_heavy(cells):
-        return True
-    if all(_YEAR_ONLY.match(c) for c in vals):
-        return True
-    if not _re.search(r"[a-z]", " ".join(vals).lower()):
-        return False
-    if _PERIOD_RE.search(s0 or "") or _YEAR_TOKEN_RE.search(s0 or ""):
-        return False
+    if not vals: return False
+    if _text_heavy(cells): return True
+    if all(_YEAR_ONLY.match(c) for c in vals): return True
+    if not _re.search(r"[a-z]", " ".join(vals).lower()): return False
+    if _PERIOD_RE.search(s0 or "") or _YEAR_TOKEN_RE.search(s0 or ""): return False
     return not any(syn in (s0 or "") for g, syns in groups
                    if g not in label_names for syn in syns)
-
-
 
 def _table_items(doc: Document, f: dict) -> list[dict]:
     """Row-grounded line items: header match -> rows as items with cell bboxes.
@@ -225,12 +180,10 @@ def _table_items(doc: Document, f: dict) -> list[dict]:
     items: list[dict] = []
     for t in doc.tables:
         if all_cols_mode:
-            if not t.headers or not any(h.strip() for h in t.headers) or not t.rows:
-                continue
+            if not t.headers or not any(h.strip() for h in t.headers) or not t.rows: continue
             stacked, n_fused = _fuse_leading(t.headers, t.rows)
             body = t.rows[n_fused:]
-            if not body:
-                continue
+            if not body: continue
             col_key: dict[int, str] = {}
             taken: set[str] = set()
             for j in range(len(stacked)):
@@ -247,8 +200,7 @@ def _table_items(doc: Document, f: dict) -> list[dict]:
                 for j, k in col_key.items():
                     if j < len(row):
                         item[k] = row[j].strip()
-                if not any(item.values()):
-                    continue
+                if not any(item.values()): continue
                 verbatim = " ".join(v for v in item.values() if v)
                 boxes = [cells[j] for j in col_key if j < len(cells) and item.get(col_key[j])]
                 items.append({**item, "verbatim": verbatim, "bboxes": boxes, "page_number": t.page_number})
@@ -281,8 +233,7 @@ def _table_items(doc: Document, f: dict) -> list[dict]:
         if series and label_names and not any(claim.get(c) for c in label_names):
             lab = next((c for c in label_names if c in claim), None)
             def _col_val_ok(j: int) -> bool:
-                if value_headed:
-                    return any(_is_value_cell(c) or _MONEY_RE.search(c) or _NUMERIC_TOK.match((c or "").strip())
+                if value_headed: return any(_is_value_cell(c) or _MONEY_RE.search(c) or _NUMERIC_TOK.match((c or "").strip())
                                for c in col_cells[j] if (c or "").strip())
                 return _money_frac(col_cells[j]) >= 0.5
 
@@ -295,8 +246,7 @@ def _table_items(doc: Document, f: dict) -> list[dict]:
                 used[0] = lab
                 pos_col = 0
         for g, syns in groups:
-            if claim[g]:
-                continue
+            if claim[g]: continue
             j0 = next((j for j, h in enumerate(heads)
                        if j != pos_col and any(s in h for s in syns)), None)
             if j0 is not None:
@@ -329,29 +279,24 @@ def _table_items(doc: Document, f: dict) -> list[dict]:
                                             claim[pg_key].append(j0)
                                     used[j0] = part_groups[0]
                                     continue
-                    elif j0 in compound and g in compound[j0]:
-                        continue
+                    elif j0 in compound and g in compound[j0]: continue
                     veto = True
                     break
                 used[j0] = g
                 claim[g].append(j0)
-        if veto:
-            continue  # ambiguous headers: 2+ groups claim one header (spanning cells)
+        if veto: continue  # ambiguous headers: 2+ groups claim one header (spanning cells)
         if not series:
             if not heads or sum(1 for g, syns in groups
                                if any(s in h for h in stacked for s in syns)) < 2:
                 continue  # not an item table: need 2+ column hits
             label_syns = [s for c in label_names for s in by_group.get(c, [c])]
-            if label_syns and not any(any(lb in h for h in stacked) for lb in label_syns):
-                continue  # no item-name column: terms/decoy table, not items
-        if series and not any(claim.get(c) for c in label_names):
-            continue  # no label column, positional or matched: not items
+            if label_syns and not any(any(lb in h for h in stacked) for lb in label_syns): continue  # no item-name column: terms/decoy table, not items
+        if series and not any(claim.get(c) for c in label_names): continue  # no label column, positional or matched: not items
         # Fused labels may initiate the match: word-cap keeps prose out,
         # lookahead keeps dateless tables whole, heads-first matching keeps
         # working tables identical. Unmatched groups never take used slots.
         for g, syns in groups:
-            if claim[g]:
-                continue
+            if claim[g]: continue
             for j, s in enumerate(stacked):
                 if j not in used and any(syn in s and syn not in heads[j] for syn in syns):
                     used[j] = g
@@ -360,16 +305,14 @@ def _table_items(doc: Document, f: dict) -> list[dict]:
         if series:
             claim.setdefault(_PERIOD_GROUP, [])
             for j in range(ncol):
-                if j in used:
-                    continue
+                if j in used: continue
                 s = stacked[j] if j < len(stacked) else ""
                 val_ok = (
                     (value_headed and any(_is_value_cell(c) or _MONEY_RE.search(c) or _NUMERIC_TOK.match((c or "").strip())
                                           for c in col_cells[j] if (c or "").strip()))
                     or _money_frac(col_cells[j]) >= 0.5
                 )
-                if not s.strip() or not val_ok:
-                    continue
+                if not s.strip() or not val_ok: continue
                 anchored = next((g for g, syns in groups
                                  if g not in label_names and any(syn in s for syn in syns)), None)
                 owner = anchored
@@ -382,15 +325,13 @@ def _table_items(doc: Document, f: dict) -> list[dict]:
                     owner = _PERIOD_GROUP
                 used[j] = owner
                 claim.setdefault(owner, []).append(j)
-            if not any(claim.get(c) for c in label_names):
-                continue  # no label column, positional or matched: not items
+            if not any(claim.get(c) for c in label_names): continue  # no label column, positional or matched: not items
             if not any(j for g, js in claim.items()
                        if g not in label_names for j in js):
                 continue  # label but no measure columns
         if not series and label_names and body:
             nonlabel = [j for g, js in claim.items() if g not in label_names for j in js]
-            if nonlabel and not any(_money_frac(col_cells[j]) >= 0.5 for j in nonlabel):
-                continue  # item tables price their lines: no money column, not items
+            if nonlabel and not any(_money_frac(col_cells[j]) >= 0.5 for j in nonlabel): continue  # item tables price their lines: no money column, not items
         col_key: dict[int, str] = {}
         if series:
             taken: set[str] = set()
@@ -429,27 +370,21 @@ def _table_items(doc: Document, f: dict) -> list[dict]:
                 elif j in col_key and j < len(row):
                     item[col_key[j]] = row[j].strip()
                     ordered_cols.append(j)
-            if not any(item.values()):
-                continue
+            if not any(item.values()): continue
             name_cols = [c for c in label_names if c in item]
-            if name_cols and not any(item.get(c) for c in name_cols):
-                continue  # nameless row: subheader/footer/address, not an item
+            if name_cols and not any(item.get(c) for c in name_cols): continue  # nameless row: subheader/footer/address, not an item
             if name_cols:
                 label_val = next((item[c] for c in name_cols if item.get(c)), "")
                 data_vals = [v for k, v in item.items()
                              if k not in name_cols and v and _re.search(r"\d", v)]
-                if not data_vals:
-                    continue  # section subheader: label but no data (ETR)
-                if _SOURCE_RE.match(label_val):
-                    continue  # filing caption, not an item (Musclepharm Source:)
+                if not data_vals: continue  # section subheader: label but no data (ETR)
+                if _SOURCE_RE.match(label_val): continue  # filing caption, not an item (Musclepharm Source:)
                 bare = _re.sub(r"\([^()]*\)", "", label_val)
-                if (_SUMMARY_RE.match(bare) or (extra_re and extra_re.fullmatch(bare.strip().rstrip(":")))) and len(data_vals) <= 1:
-                    continue  # sparse summary row
+                if (_SUMMARY_RE.match(bare) or (extra_re and extra_re.fullmatch(bare.strip().rstrip(":")))) and len(data_vals) <= 1: continue  # sparse summary row
             else:
                 vals = [v for v in item.values() if v]
                 has_name = any(item.get(k) for k in ("description", "item", "details"))
-                if any(_FOOTER_RE.search(c) or (extra_re and extra_re.search(c)) for c in row if c.strip()) and (len(vals) <= 2 or not has_name):
-                    continue  # summary/footer row (label may sit in an unmapped column)
+                if any(_FOOTER_RE.search(c) or (extra_re and extra_re.search(c)) for c in row if c.strip()) and (len(vals) <= 2 or not has_name): continue  # summary/footer row (label may sit in an unmapped column)
             verbatim = " ".join(
                 (row[j] or "").strip() for j in ordered_cols if j < len(row) and (row[j] or "").strip()
             )

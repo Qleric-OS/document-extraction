@@ -32,12 +32,15 @@ The goal is to keep shrinking the share of work that needs a model, until readin
 - **Your documents stay with you.** With no key, nothing leaves your machine. With a key, the model gets the relevant passages, not the whole file.
 - **Full reads with a receipt.** `coverage="full"` walks every readable page and records what it saw, page by page — or certifies an absence (`CERTIFIED_ABSENT`) instead of guessing.
 - **Verdicts you can audit.** Every field gets a Decision Gate verdict (`VERIFIED`, `NEEDS_REVIEW`, `ABSTAIN_CERTIFIED`), exportable as a tamper-evident proof bundle.
+- **Whole deal rooms, not just files.** `build_corpus_graph` + `resolve` carry operative values across base + amendments + exhibits, with cross-doc proof bundles (`export_corpus_proof` / `verify_corpus_proof`).
+- **New domains without code.** A portable JSON `SchemaSpec` (fields + invariants + policy) compiles to the same engine via `load_schema` / `query_schema` — zero Python edits.
+- **Pictures, honestly.** Opt-in `visual=True` sends only tight PDF crops (never whole pages) to a vision model and binds each answer to a re-verifiable `crop_sha256`.
 
 ## Install
 
 ```bash
 pip install -e .                # core: PDF, DOCX, HTML, tables, keyless depth
-pip install -e ".[ocr]"         # RapidOCR for scans (or use system tesseract: no package needed)
+pip install -e ".[ocr]"         # RapidOCR for scans, incl. English en_PP-OCRv4 weights (or system tesseract: no package needed)
 pip install -e ".[dense]"       # ONNX reranker plugin
 pip install -e ".[api]"         # the HTTP server below
 pip install -e ".[cli]"         # .env auto-loading
@@ -135,6 +138,34 @@ print(to_markdown(doc)[:200])
 print(tables_to_json(doc))    # every table as JSON, with cell positions
 ```
 
+**Resolve across files.** Base agreement plus amendments resolves to one operative value per field, with the full supersession chain:
+
+```python
+from qleric import build_corpus_graph, export_corpus_proof, parse, verify_corpus_proof
+from qleric.packs import CONTRACT_FIELDS
+from qleric.resolve import resolve
+
+items = [("base.pdf", parse(open("base.pdf", "rb").read(), "pdf"), "base"),
+         ("amend.pdf", parse(open("amend.pdf", "rb").read(), "pdf"), "amend")]
+cg = build_corpus_graph(items)
+docs = [d for _, d, _ in items]
+fields = {f["name"]: resolve(docs, f, doc_ids=["base.pdf", "amend.pdf"],
+                             coverage="full", reconcile=True, corpus_graph=cg)
+          for f in CONTRACT_FIELDS}
+bundle = export_corpus_proof(items, fields, corpus_graph=cg)
+print(verify_corpus_proof(bundle, items)["ok"])  # True — every quote replays
+```
+
+**Define a domain in JSON.** No Python needed — a schema file declares fields, invariants, and policy:
+
+```bash
+qleric extract lease.pdf --schema lease_schema.json --coverage full --proof out.proof.json
+qleric resolve base.pdf amend.pdf --schema lease_schema.json --proof out.corpus.json
+qleric verify-corpus out.corpus.json base.pdf amend.pdf   # exit 0 clean, 1 tampered
+```
+
+The same engine is served over MCP (`qleric mcp`: 11 tools for Claude Code / Cursor / LangGraph) and HTTP (`/analyze`, `/resolve`, `/verify-corpus`).
+
 **More formats.** HTML and SEC EDGAR iXBRL parse natively; DOCX covers paragraphs, tables, merged cells and Track Changes revisions:
 
 ```python
@@ -184,7 +215,7 @@ On the built-in test set of 105 messy synthetic documents, **with no model at al
 - 0 answers that pointed to the wrong place in the document
 - the other 137 (names, skills, sellers) come back as honest blanks until a model is allowed in
 
-325 unit tests and a 15-suite $0 regression battery hold the line (`python3 evals/run_battery.py`).
+370 unit tests and a 20-suite $0 regression battery hold the line (`python3 evals/run_battery.py`).
 
 Run it yourself with `python evals/eval.py samples/corpus/corpus.jsonl`. You can also check it against your own files: put PDFs in `samples/real/` and expected answers in `evals/real_truth_local.py`, then run `python -m evals.validate_real`. Git ignores both, so they stay on your machine.
 
@@ -192,7 +223,7 @@ Run it yourself with `python evals/eval.py samples/corpus/corpus.jsonl`. You can
 
 ## Status
 
-v1.0 (Phases 1–5: keyless depth, long-doc coverage, cross-doc resolution, decision gates, proof bundles). The API may still evolve. MCP tools for plugging qleric into your own assistant (`python -m qleric.mcp`) are experimental.
+v2.0 (Phases 1–8: keyless depth, long-doc coverage, cross-doc resolution, decision gates, single-doc proofs, stateless `SchemaSpec` domains, MCP v2 / CLI v2 / HTTP v2 agent surfaces, multi-doc corpus graphs + `resolve` + restated-table reconciliation + corpus proof bundles, surgical crop-to-VLM grounding, English ONNX OCR). The API may still evolve.
 
 **Known gap:** when you ask for a field the document doesn't have, plain code can sometimes latch onto a similar-looking line instead of returning a blank. For example, a `po_number` request on an invoice with no PO came back with the invoice number. The quote is always real text from the page, but it can be the wrong text. Check results on new field types until this is fixed.
 

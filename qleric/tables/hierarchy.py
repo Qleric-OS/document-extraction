@@ -114,7 +114,6 @@ _CLEAN_MARKER_TRAIL_RE = re.compile(
     r"(?:\s*(?:\((?:[1-9]|1\d|[a-h*])\)|\[(?:[1-9]|1\d|[a-h*])\]|[*†‡]|[¹²³⁴⁵⁶⁷⁸⁹]+))+\s*$"
 )
 
-
 def _strip_trail_markers(s: str, *, bare_markers: Sequence[str] = ()) -> str:
     cur = _CLEAN_MARKER_TRAIL_RE.sub("", (s or "")).strip()
     for mk in bare_markers:
@@ -124,17 +123,13 @@ def _strip_trail_markers(s: str, *, bare_markers: Sequence[str] = ()) -> str:
                 cur = cur[: m.start(1)].rstrip(" ,")
     return cur
 
-
 def _parse_unit_match(text: str) -> dict[str, Any] | None:
     s = " ".join((text or "").split())
-    if not s or len(s) > 120:
-        return None
-    if _DOLLAR_NUM_UNIT_RE.search(s):
-        return None
+    if not s or len(s) > 120: return None
+    if _DOLLAR_NUM_UNIT_RE.search(s): return None
     for pat in _UNIT_PATTERNS:
         m = pat.search(s)
-        if not m:
-            continue
+        if not m: continue
         raw = m.group(0).strip()
         groups = m.groups()
         cur_raw = ""
@@ -145,8 +140,7 @@ def _parse_unit_match(text: str) -> dict[str, Any] | None:
         elif len(groups) == 1:
             unit_raw = re.sub(r"\s+", " ", (groups[0] or "").strip().lower())
         mult = _UNIT_MULT.get(unit_raw)
-        if mult is None:
-            continue
+        if mult is None: continue
         currency = _CURRENCY_MAP.get(cur_raw) if cur_raw else None
         if currency is None and "%" in unit_raw:
             currency = "%"
@@ -158,17 +152,14 @@ def _parse_unit_match(text: str) -> dict[str, Any] | None:
         }
     return None
 
-
 def _all_table_boxes_by_page(doc: Document | None) -> dict[int, list[tuple[float, float, float, float]]]:
     out: dict[int, list[tuple[float, float, float, float]]] = {}
-    if doc is None:
-        return out
+    if doc is None: return out
     for t in doc.tables:
         bb = _cell_rect_bbox(t)
         if bb is not None:
             out.setdefault(t.page_number, []).append(bb)
     return out
-
 
 def _extract_scale_unit(
     header_rows: list[list[str]],
@@ -185,8 +176,7 @@ def _extract_scale_unit(
     drop_rows: set[int] = set()
     for ri, row in enumerate(cleaned_headers):
         non_empty = [(j, c.strip()) for j, c in enumerate(row) if (c or "").strip()]
-        if not non_empty:
-            continue
+        if not non_empty: continue
         first_txt = non_empty[0][1]
         if all(txt.lower() == first_txt.lower() for _, txt in non_empty):
             parsed = _parse_unit_match(first_txt)
@@ -235,10 +225,8 @@ def _extract_scale_unit(
 
     return found, cleaned_headers
 
-
 def _build_column_paths(header_rows: Sequence[Sequence[str]], ncol: int) -> tuple[list[list[str]], list[str]]:
-    if ncol <= 0:
-        return [], []
+    if ncol <= 0: return [], []
     paths: list[list[str]] = []
     for j in range(ncol):
         path: list[str] = []
@@ -262,7 +250,6 @@ def _build_column_paths(header_rows: Sequence[Sequence[str]], ncol: int) -> tupl
         keys.append(k)
     return paths, keys
 
-
 def _row_stub_geometry(
     ri: int,
     raw_label: str,
@@ -272,6 +259,7 @@ def _row_stub_geometry(
     """Return ``(text_x0, cell_x0, font_size, bold, cell0_bbox)`` for col 0 of a body row."""
     cb = list(cells[ri][0]) if ri < len(cells) and cells[ri] and len(cells[ri][0]) == 4 else []
     lead_spaces = len(raw_label) - len(raw_label.lstrip(" "))
+    if page is not None and getattr(page, "ocr", False) and cb: return cb[0], cb[0], 9.0, False, cb
     if page is not None and page.blocks and cb:
         inside = [
             b
@@ -291,10 +279,8 @@ def _row_stub_geometry(
     cell_x0 = cb[0] if cb else 0.0
     return cell_x0 + lead_spaces * 3.0, cell_x0, 9.0, False, cb
 
-
 def _cluster_indent_tiers(rel_xs: Sequence[float], quantum: float) -> list[int]:
-    if not rel_xs:
-        return []
+    if not rel_xs: return []
     uniq = sorted(set(round(x, 2) for x in rel_xs))
     tier_centers: list[float] = [uniq[0]]
     for x in uniq[1:]:
@@ -306,7 +292,6 @@ def _cluster_indent_tiers(rel_xs: Sequence[float], quantum: float) -> list[int]:
         tiers.append(best_i)
     return tiers
 
-
 def _parse_footnote_defs(
     pages_by_num: dict[int, Page],
     bboxes_by_page: dict[int, tuple[float, float, float, float]],
@@ -317,8 +302,7 @@ def _parse_footnote_defs(
     defs: dict[str, dict[str, Any]] = {}
     for pg_no, tbox in sorted(bboxes_by_page.items()):
         page = pages_by_num.get(pg_no)
-        if page is None or not page.blocks:
-            continue
+        if page is None or not page.blocks: continue
         ph = _page_height(page)
         tx0, ty0, tx1, ty1 = tbox
         later_top = min(
@@ -340,10 +324,8 @@ def _parse_footnote_defs(
         active_key: str | None = None
         for b in below:
             txt = " ".join(b.text.split())
-            if not txt:
-                continue
-            if b.font_size >= max(body_fs + 1.0, 11.5) and len(txt.split()) <= 10:
-                break  # major section heading ends footnote region
+            if not txt: continue
+            if b.font_size >= max(body_fs + 1.0, 11.5) and len(txt.split()) <= 10: break  # major section heading ends footnote region
 
             # Handle multi-line block containing multiple notes separated by newlines
             sub_chunks = [c.strip() for c in _FN_ANY_DEF_SPLIT_RE.split(b.text.strip()) if c.strip()]
@@ -396,7 +378,6 @@ def _parse_footnote_defs(
                     active_key = None
     return defs
 
-
 def _cell_footnote_markers(
     cell_text: str,
     cell_bbox: Sequence[float],
@@ -405,10 +386,8 @@ def _cell_footnote_markers(
 ) -> list[str]:
     """Return resolved footnote marker keys for one cell, never confusing accounting negatives."""
     s = (cell_text or "").strip()
-    if not s or not fn_defs:
-        return []
-    if _ACCT_NEG_RE.match(s):
-        return []
+    if not s or not fn_defs: return []
+    if _ACCT_NEG_RE.match(s): return []
 
     found: list[str] = []
     # 1. Iterative trailing marker scan on cell text
@@ -417,8 +396,7 @@ def _cell_footnote_markers(
         m = _TRAIL_MARKER_RE.search(cur)
         if m:
             prefix = cur[: m.start()].strip()
-            if not prefix:
-                break  # never match a standalone parenthesized marker without cell content
+            if not prefix: break  # never match a standalone parenthesized marker without cell content
             tok = next((g for g in m.groups() if g is not None), "")
             tok_clean = tok.strip("()[] ")
             if len(tok_clean) > 1 and all(ch in _SUPERSCRIPT_CHARS for ch in tok_clean):
@@ -426,8 +404,7 @@ def _cell_footnote_markers(
             else:
                 cands = [_SUPERSCRIPT_CHARS.get(tok_clean, tok_clean.lower())]
             matched_here = [c for c in cands if c in fn_defs]
-            if not matched_here:
-                break
+            if not matched_here: break
             for c in reversed(matched_here):
                 if c not in found:
                     found.insert(0, c)
@@ -461,13 +438,11 @@ def _cell_footnote_markers(
                 main_y1 = median(b.bbox[3] for b in main_blocks)
                 for b in inside:
                     m_sup = _ONLY_MARKER_RE.match(b.text)
-                    if not m_sup:
-                        continue
+                    if not m_sup: continue
                     is_super = (b.font_size > 0 and b.font_size < 0.85 * main_fs) or (
                         b.bbox[3] < main_y1 - 1.2
                     )
-                    if not is_super:
-                        continue
+                    if not is_super: continue
                     raw_tok = next(g for g in m_sup.groups() if g is not None)
                     cands = (
                         [_SUPERSCRIPT_CHARS[ch] for ch in raw_tok]
@@ -479,24 +454,18 @@ def _cell_footnote_markers(
                             found.append(c)
     return found
 
-
 def _row_has_data(row: Sequence[str], clean_lbl: str) -> bool:
     for c in row[1:]:
         cs = (c or "").strip()
-        if not cs:
-            continue
-        if _norm_key(cs) == _norm_key(clean_lbl) and clean_lbl:
-            continue
+        if not cs: continue
+        if _norm_key(cs) == _norm_key(clean_lbl) and clean_lbl: continue
         return True
     return False
 
-
 def _matches_ancestor(target_norm: str, anc_label: str) -> bool:
     an = _norm_key(anc_label)
-    if not target_norm or not an:
-        return False
+    if not target_norm or not an: return False
     return target_norm == an or target_norm in an or an in target_norm
-
 
 def table_to_json(
     table: Table | StitchedTable,
@@ -541,8 +510,8 @@ def table_to_json(
     col_paths, col_keys = _build_column_paths(clean_headers, ncol)
 
     # 2. Recover per-row stub indent geometry and collapse wrapped 2nd-line continuations
-    geoms: list[tuple[float, float, float, bool, list[float]]] = []
-    rel_by_page: dict[int, list[float]] = {}
+    raw_geoms: list[tuple[float, float, float, bool, list[float], int]] = []
+    cx0_by_page: dict[int, list[float]] = {}
     font_sizes: list[float] = []
     for ri, row in enumerate(body_rows):
         pg_no = row_pages[ri] if ri < len(row_pages) else page_start
@@ -550,14 +519,33 @@ def table_to_json(
         gx0, cx0, fs, is_bold, cb = _row_stub_geometry(
             ri, lbl, body_cells, pages_by_num.get(pg_no)
         )
-        rel = max(0.0, gx0 - cx0)
-        geoms.append((rel, fs, 1.0 if is_bold else 0.0, is_bold, cb))
-        rel_by_page.setdefault(pg_no, []).append(rel)
+        raw_geoms.append((gx0, cx0, fs, is_bold, cb, pg_no))
+        if cb:
+            cx0_by_page.setdefault(pg_no, []).append(cx0)
         if fs > 0:
             font_sizes.append(fs)
 
+    tight_origin_by_page: dict[int, float] = {}
+    for pg_no, xs in cx0_by_page.items():
+        pg_obj = pages_by_num.get(pg_no)
+        is_ocr_pg = bool(pg_obj is not None and getattr(pg_obj, "ocr", False))
+        if xs and (is_ocr_pg or (len(xs) >= 2 and (max(xs) - min(xs)) > 2.5)):
+            tight_origin_by_page[pg_no] = min(xs)
+
+    geoms: list[tuple[float, float, float, bool, list[float]]] = []
+    rel_by_page: dict[int, list[float]] = {}
+    for gx0, cx0, fs, is_bold, cb, pg_no in raw_geoms:
+        origin_x0 = tight_origin_by_page.get(pg_no, cx0)
+        rel = max(0.0, gx0 - origin_x0)
+        geoms.append((rel, fs, 1.0 if is_bold else 0.0, is_bold, cb))
+        rel_by_page.setdefault(pg_no, []).append(rel)
+
     med_fs = median(font_sizes) if font_sizes else 9.0
-    quantum = max(3.0, 0.35 * med_fs)
+    any_ocr = any(
+        pages_by_num.get(pg) is not None and getattr(pages_by_num.get(pg), "ocr", False)
+        for pg in pages
+    )
+    quantum = max(4.5, 0.45 * med_fs) if any_ocr else max(3.0, 0.35 * med_fs)
     base_rel_by_page = {pg: min(xs) for pg, xs in rel_by_page.items() if xs}
 
     merged_rows: list[list[str]] = []
@@ -810,7 +798,6 @@ def table_to_json(
         "footnotes": footnotes_out,
         "bboxes_by_page": {str(k): list(v) for k, v in bboxes_by_page.items()},
     }
-
 
 def tables_to_json(doc: Document) -> list[dict[str, Any]]:
     """Stitch multi-page tables in ``doc`` and convert each to hierarchical JSON."""
