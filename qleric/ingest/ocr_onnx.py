@@ -296,18 +296,28 @@ def _normalize_rapidocr_output(raw_out: Any) -> list[tuple[Any, str, float]]:
 
 
 class RapidOcrEngine:
-    """Optional fast CPU ONNX `OcrEngine` wrapping RapidOCR (PP-OCRv4 mobile)."""
+    """Optional fast CPU ONNX `OcrEngine` wrapping RapidOCR (English/multilingual PP-OCRv4)."""
 
     def __init__(
         self,
         *,
+        lang: str = "en",
+        rec_ocr_version: str = "PP-OCRv4",
+        det_model_path: str | None = None,
+        rec_model_path: str | None = None,
+        rec_keys_path: str | None = None,
         min_mean_conf: float = _ONNX_MIN_MEAN_CONF,
         max_garbled_ratio: float = _ONNX_MAX_GARBLED_RATIO,
         det_limit_side_len: int = 960,
-        use_angle_cls: bool = True,
+        use_angle_cls: bool = False,
         auto_rotate_90: bool = True,
         strict: bool = False,
     ) -> None:
+        self._lang = (lang or "en").lower()
+        self._rec_ocr_version = rec_ocr_version or "PP-OCRv4"
+        self._det_model_path = det_model_path
+        self._rec_model_path = rec_model_path
+        self._rec_keys_path = rec_keys_path
         self._min_mean_conf = min_mean_conf
         self._max_garbled_ratio = max_garbled_ratio
         self._det_limit_side_len = det_limit_side_len
@@ -318,9 +328,13 @@ class RapidOcrEngine:
         if strict:
             self._ensure_backend()
 
-    @staticmethod
-    def _has_package() -> str | None:
-        for mod in ("rapidocr_onnxruntime", "rapidocr"):
+    def _package_order(self) -> tuple[str, ...]:
+        if self._lang in ("en", "eng") and not self._rec_model_path:
+            return ("rapidocr", "rapidocr_onnxruntime")
+        return ("rapidocr_onnxruntime", "rapidocr")
+
+    def _has_package(self) -> str | None:
+        for mod in self._package_order():
             try:
                 if importlib.util.find_spec(mod) is not None:
                     return mod
@@ -328,21 +342,77 @@ class RapidOcrEngine:
                 continue
         return None
 
+    def _build_rapidocr_params(self, pkg: Any) -> dict[str, Any]:
+        params: dict[str, Any] = {
+            "Global.use_cls": bool(self._use_angle_cls),
+            "Det.limit_side_len": int(self._det_limit_side_len),
+        }
+        model_type = getattr(pkg, "ModelType", None)
+        lang_det = getattr(pkg, "LangDet", None)
+        lang_rec = getattr(pkg, "LangRec", None)
+        ocr_ver = getattr(pkg, "OCRVersion", None)
+
+        if self._det_model_path:
+            params["Det.model_path"] = self._det_model_path
+        elif self._lang in ("en", "eng"):
+            if lang_det is not None and hasattr(lang_det, "EN"):
+                params["Det.lang_type"] = lang_det.EN
+            if ocr_ver is not None and hasattr(ocr_ver, "PPOCRV4"):
+                params["Det.ocr_version"] = ocr_ver.PPOCRV4
+            if model_type is not None and hasattr(model_type, "MOBILE"):
+                params["Det.model_type"] = model_type.MOBILE
+
+        if self._rec_model_path:
+            params["Rec.model_path"] = self._rec_model_path
+        if self._rec_keys_path:
+            params["Rec.rec_keys_path"] = self._rec_keys_path
+        if self._lang in ("en", "eng") and not self._rec_model_path:
+            if lang_rec is not None and hasattr(lang_rec, "EN"):
+                params["Rec.lang_type"] = lang_rec.EN
+            if ocr_ver is not None:
+                ver_attr = "PPOCRV4" if "v4" in self._rec_ocr_version.lower() else "PPOCRV5"
+                if hasattr(ocr_ver, ver_attr):
+                    params["Rec.ocr_version"] = getattr(ocr_ver, ver_attr)
+            if model_type is not None and hasattr(model_type, "MOBILE"):
+                params["Rec.model_type"] = model_type.MOBILE
+        return params
+
     def _ensure_backend(self):
         if self._backend is not None:
             return self._backend
         last_err: Exception | None = None
-        for mod in ("rapidocr_onnxruntime", "rapidocr"):
+        for mod in self._package_order():
             try:
-                pkg = __import__(mod, fromlist=["RapidOCR"])
+                pkg = __import__(mod, fromlist=["RapidOCR", "LangDet", "LangRec", "ModelType", "OCRVersion"])
                 cls = getattr(pkg, "RapidOCR")
-                self._backend = cls()
-                self._backend_name = f"rapidocr-onnx({mod})"
+                if mod == "rapidocr":
+                    params = self._build_rapidocr_params(pkg)
+                    try:
+                        self._backend = cls(params=params)
+                    except TypeError:
+                        self._backend = cls()
+                else:
+                    kw: dict[str, Any] = {
+                        "det_limit_side_len": int(self._det_limit_side_len),
+                        "use_angle_cls": bool(self._use_angle_cls),
+                    }
+                    if self._det_model_path:
+                        kw["det_model_path"] = self._det_model_path
+                    if self._rec_model_path:
+                        kw["rec_model_path"] = self._rec_model_path
+                    if self._rec_keys_path:
+                        kw["rec_keys_path"] = self._rec_keys_path
+                    try:
+                        self._backend = cls(**kw)
+                    except TypeError:
+                        self._backend = cls()
+                tag = "custom" if self._rec_model_path else f"{self._lang}-{self._rec_ocr_version}"
+                self._backend_name = f"rapidocr-onnx({mod}:{tag})"
                 return self._backend
             except Exception as exc:
                 last_err = exc
         raise ImportError(
-            "RapidOcrEngine requires optional 'rapidocr-onnxruntime' (or 'rapidocr')."
+            "RapidOcrEngine requires optional 'rapidocr' or 'rapidocr-onnxruntime'."
         ) from last_err
 
     @property
@@ -350,7 +420,10 @@ class RapidOcrEngine:
         if self._backend is not None:
             return self._backend_name
         pkg = self._has_package()
-        return f"rapidocr-onnx({pkg})" if pkg else "rapidocr-onnx-unavailable"
+        if not pkg:
+            return "rapidocr-onnx-unavailable"
+        tag = "custom" if self._rec_model_path else f"{self._lang}-{self._rec_ocr_version}"
+        return f"rapidocr-onnx({pkg}:{tag})"
 
     def is_available(self) -> bool:
         return self._has_package() is not None

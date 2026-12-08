@@ -9,10 +9,12 @@ anything else via BASE_URL (Gemini/Ollama/OpenAI-compatible).
 """
 from __future__ import annotations
 
+import base64
 import json
 import os
 import random
 import time
+from typing import Sequence
 import urllib.error
 import urllib.request
 
@@ -129,20 +131,15 @@ def _retry_after_s(err: BaseException) -> float:
         return 0.0
 
 
-def chat(system: str, user: str, schema_hint: str = '{"fields": {}}',
-         model: str | None = None, timeout: int = 120,
-         max_completion: int | None = None) -> dict:
-    """Call the configured model, return parsed JSON. Raises LMError on failure.
-
-    Transient 429/5xx + socket/read timeouts retry 3x with backoff; client/auth
-    and JSON errors fail fast. Failed attempts never touch costs.LEDGER.
-    """
-    base_url, api_key, resolved = _config(model)
-    if not api_key:
-        raise LMError("No API key: set API_KEY (or OPENAI_API_KEY / ANTHROPIC_API_KEY).")
+def _send_json_chat(
+    variants: list[dict],
+    base_url: str,
+    api_key: str,
+    resolved: str,
+    prompt_chars: int,
+    timeout: int,
+) -> dict:
     is_anthropic = "anthropic.com" in base_url
-    payload = (_anthropic_payload(resolved, system, user, schema_hint) if is_anthropic
-               else _openai_payload(resolved, system, user, schema_hint, max_completion))
     url = base_url + ("/messages" if is_anthropic else "/chat/completions")
     headers = {"Content-Type": "application/json"}
     if is_anthropic:
@@ -150,18 +147,13 @@ def chat(system: str, user: str, schema_hint: str = '{"fields": {}}',
         headers["anthropic-version"] = "2023-06-01"
     else:
         headers["Authorization"] = f"Bearer {api_key}"
-    req = urllib.request.Request(url, data=json.dumps(payload).encode(),
-                                 headers=headers, method="POST")
-    prompt_chars = len(system) + len(user) + len(schema_hint)
-    variants = [payload]
-    if "reasoning_effort" in payload:
-        variants.append({k: v for k, v in payload.items() if k != "reasoning_effort"})
+
     body, err = None, None
     backoff = 0  # transient retries consumed; shared across payload variants
     for attempt in variants:
-        if attempt is not payload:
-            req = urllib.request.Request(url, data=json.dumps(attempt).encode(),
-                                         headers=headers, method="POST")
+        req = urllib.request.Request(
+            url, data=json.dumps(attempt).encode(), headers=headers, method="POST"
+        )
         while body is None:
             try:
                 with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -184,7 +176,7 @@ def chat(system: str, user: str, schema_hint: str = '{"fields": {}}',
         raise LMError(f"LLM request failed: {err}")
     usage = body.get("usage", {}) if isinstance(body, dict) else {}
     pt = usage.get("prompt_tokens") or usage.get("input_tokens") or 0
-    ct = (usage.get("completion_tokens") or usage.get("output_tokens") or 0)
+    ct = usage.get("completion_tokens") or usage.get("output_tokens") or 0
     try:
         text = (body["content"][0]["text"] if is_anthropic
                 else body["choices"][0]["message"]["content"])
@@ -200,3 +192,98 @@ def chat(system: str, user: str, schema_hint: str = '{"fields": {}}',
     except Exception:
         pass
     return out
+
+
+def chat(system: str, user: str, schema_hint: str = '{"fields": {}}',
+         model: str | None = None, timeout: int = 120,
+         max_completion: int | None = None) -> dict:
+    """Call the configured model, return parsed JSON. Raises LMError on failure.
+
+    Transient 429/5xx + socket/read timeouts retry 3x with backoff; client/auth
+    and JSON errors fail fast. Failed attempts never touch costs.LEDGER.
+    """
+    base_url, api_key, resolved = _config(model)
+    if not api_key:
+        raise LMError("No API key: set API_KEY (or OPENAI_API_KEY / ANTHROPIC_API_KEY).")
+    is_anthropic = "anthropic.com" in base_url
+    payload = (_anthropic_payload(resolved, system, user, schema_hint) if is_anthropic
+               else _openai_payload(resolved, system, user, schema_hint, max_completion))
+    prompt_chars = len(system) + len(user) + len(schema_hint)
+    variants = [payload]
+    if "reasoning_effort" in payload:
+        variants.append({k: v for k, v in payload.items() if k != "reasoning_effort"})
+    return _send_json_chat(variants, base_url, api_key, resolved, prompt_chars, timeout)
+
+
+def chat_vision(
+    system: str,
+    user: str,
+    images_png: Sequence[bytes],
+    schema_hint: str = '{"fields": {}}',
+    *,
+    model: str | None = None,
+    timeout: int = 120,
+    max_completion: int | None = None,
+    detail: str = "low",
+) -> dict:
+    """Call configured multimodal VLM on tight PNG crops, returning parsed JSON and recording cost."""
+    base_url, api_key, resolved = _config(model)
+    if not api_key:
+        raise LMError("No API key: set API_KEY (or OPENAI_API_KEY / ANTHROPIC_API_KEY).")
+    if not images_png:
+        raise ValueError("chat_vision requires at least one PNG crop")
+
+    prompt_text = f"{user}\n\nRespond with JSON matching this shape:\n{schema_hint}"
+    is_anthropic = "anthropic.com" in base_url
+    if is_anthropic:
+        blocks: list[dict] = [
+            {
+                "type": "image",
+                "source": {
+                    "type": "base64",
+                    "media_type": "image/png",
+                    "data": base64.b64encode(img).decode("ascii"),
+                },
+            }
+            for img in images_png
+        ]
+        blocks.append({"type": "text", "text": prompt_text})
+        payload: dict = {
+            "model": resolved,
+            "max_tokens": max_completion or 2048,
+            "system": system,
+            "messages": [{"role": "user", "content": blocks}],
+        }
+        variants = [payload]
+    else:
+        oai_blocks: list[dict] = [{"type": "text", "text": prompt_text}]
+        for img in images_png:
+            b64 = base64.b64encode(img).decode("ascii")
+            oai_blocks.append({
+                "type": "image_url",
+                "image_url": {"url": f"data:image/png;base64,{b64}", "detail": detail},
+            })
+        if is_reasoning_model(resolved):
+            payload = {
+                "model": resolved,
+                "reasoning_effort": "low",
+                "max_completion_tokens": max_completion or 2048,
+                "messages": [{"role": "user", "content": [{"type": "text", "text": system}, *oai_blocks]}],
+            }
+            variants = [payload]
+        else:
+            payload = {
+                "model": resolved,
+                "reasoning_effort": "low",
+                "response_format": {"type": "json_object"},
+                "messages": [
+                    {"role": "system", "content": system},
+                    {"role": "user", "content": oai_blocks},
+                ],
+            }
+            if max_completion is not None:
+                payload["max_completion_tokens"] = max_completion
+            variants = [payload, {k: v for k, v in payload.items() if k != "reasoning_effort"}]
+
+    prompt_chars = len(system) + len(prompt_text) + 128 * len(images_png)
+    return _send_json_chat(variants, base_url, api_key, resolved, prompt_chars, timeout)

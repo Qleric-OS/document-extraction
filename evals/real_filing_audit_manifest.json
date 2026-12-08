@@ -1,0 +1,1718 @@
+{
+  "benchmark": "REAL_FILING_AUDIT_SUITE",
+  "source_corpus": "CUAD_v1 (CC-BY-4.0 public SEC EDGAR material contracts)",
+  "cuad_dir_default": "~/Desktop/CUAD_v1",
+  "long_filings": [
+    {
+      "doc_id": "AzulSa_20170303_F-1A_EX-10.3_9943903_EX-10.3_Maintenance Agreement1.pdf",
+      "rel_path": "full_contract_pdf/Part_I/Maintenance/AzulSa_20170303_F-1A_EX-10.3_9943903_EX-10.3_Maintenance Agreement1.pdf",
+      "format": "pdf",
+      "pages": 111,
+      "filing_type": "S-1/F-1/EX-10",
+      "sha256": "c322968f237fadc1090834038ae8cf3012b39954bc5b3c94576d77f2d596f2e0",
+      "all_overrides_count": 14,
+      "all_gaps_count": 0,
+      "definitions_count": 34,
+      "overrides": [
+        {
+          "source_id": "h_3",
+          "target_id": "Exhibit 9",
+          "page_number": 12,
+          "verbatim": "Service\u00a0as\u00a0per\u00a0Exhibit\u00a09\u00a0(\u201cSpare\u00a0parts\u00a0standard\u00a0exchange\u00a0Service\u201d)\u037e\u00a0such\u00a0Pool\u00a0may\u00a0be\u00a0amended"
+        },
+        {
+          "source_id": "8_4",
+          "target_id": "Exhibit 9",
+          "page_number": 106,
+          "verbatim": "8.2 Notwithstanding\u00a0the\u00a0provisions\u00a0of\u00a0Clause\u00a06\u00a0of\u00a0Exhibit\u00a09,\u00a0title\u00a0to\u00a0the\u00a0Advanced\u00a0Pool\u00a0Stock\u00a0or\u00a0any\u00a0item\u00a0thereof\u00a0shall\u00a0remain\u00a0with\u00a0the\u00a0Repairer\u00a0at"
+        },
+        {
+          "source_id": "16.2",
+          "target_id": "16",
+          "page_number": 30,
+          "verbatim": "Notwithstanding\u00a0this\u00a0Clause\u00a016\u00a0(\u201cTermination\u201d),\u00a0upon\u00a0receipt\u00a0of\u00a0such\u00a0Notice\u00a0of\u00a0termination\u00a0and\u00a0without\u00a0prejudice\u00a0to\u00a0any\u00a0rights\u00a0it\u00a0may\u00a0have"
+        },
+        {
+          "source_id": "16.2",
+          "target_id": "Exhibit 16",
+          "page_number": 30,
+          "verbatim": "Notwithstanding\u00a0this\u00a0Clause\u00a016\u00a0(\u201cTermination\u201d),\u00a0upon\u00a0receipt\u00a0of\u00a0such\u00a0Notice\u00a0of\u00a0termination\u00a0and\u00a0without\u00a0prejudice\u00a0to\u00a0any\u00a0rights\u00a0it\u00a0may\u00a0have"
+        },
+        {
+          "source_id": "23.4",
+          "target_id": "Exhibit 1",
+          "page_number": 36,
+          "verbatim": "Notwithstanding\u00a0the\u00a0foregoing,\u00a0Exhibit\u00a01\u00a0(\u201cList\u00a0of\u00a0ATR\u00a0aircraft\u00a0covered\u00a0under\u00a0this\u00a0Agreement\u201d)\u00a0and\u00a0the\u00a0Pool\u00a0may\u00a0be\u00a0amended\u00a0from"
+        }
+      ],
+      "external_gaps": []
+    },
+    {
+      "doc_id": "VerizonAbsLlc_20200123_8-K_EX-10.4_11952335_EX-10.4_Service Agreement.pdf",
+      "rel_path": "full_contract_pdf/Part_I/Service/VerizonAbsLlc_20200123_8-K_EX-10.4_11952335_EX-10.4_Service Agreement.pdf",
+      "format": "pdf",
+      "pages": 106,
+      "filing_type": "8-K/EX-10",
+      "sha256": "b1da4842b679e8fffe5937d533e8df6f4e8c47325b62195d4ad8d532b5b82b30",
+      "all_overrides_count": 4,
+      "all_gaps_count": 3,
+      "definitions_count": 281,
+      "overrides": [
+        {
+          "source_id": "Section 10.1_2",
+          "target_id": "Appendix A",
+          "page_number": 46,
+          "verbatim": "The parties may amend this Agreement (including Appendix A) to clarify an"
+        },
+        {
+          "source_id": "Section 10.1_2",
+          "target_id": "Section 10.1",
+          "page_number": 47,
+          "verbatim": "Other than as set forth in Section 10.1(c), the parties may amend this Agreement (including Appendix A) to add"
+        },
+        {
+          "source_id": "Section 10.4_2",
+          "target_id": "Section 10.1",
+          "page_number": 49,
+          "verbatim": "NOTWITHSTANDING SECTION 10.1 OF THIS AGREEMENT, THE PARTIES WILL NOT AGREE"
+        },
+        {
+          "source_id": "Appendix A_2",
+          "target_id": "9",
+          "page_number": 64,
+          "verbatim": "102 of the UCC and a \u201cbank\u201d as defined in Section 9-102 of the UCC, as amended, restated, supplemented or modified from time to time."
+        }
+      ],
+      "external_gaps": [
+        {
+          "ref": "Exhibit B-1",
+          "ref_kind": "exhibit",
+          "citing_page": 74,
+          "citing_verbatim": "of the Equity Interest in the Issuer, substantially in the form attached as Exhibit B-1 to the Trust Agreement."
+        },
+        {
+          "ref": "Exhibit B-2",
+          "ref_kind": "exhibit",
+          "citing_page": 74,
+          "citing_verbatim": "in the form attached as Exhibit B-2 to the Trust Agreement."
+        },
+        {
+          "ref": "Schedule I",
+          "ref_kind": "schedule",
+          "citing_page": 103,
+          "citing_verbatim": "\u201cVerizon Originators\u201d means the various subsidiaries and Affiliates of Cellco listed on Schedule I to the Marketing Agent Agency"
+        }
+      ]
+    },
+    {
+      "doc_id": "PhasebioPharmaceuticalsInc_20200330_10-K_EX-10.21_12086810_EX-10.21_Development Agreement.pdf",
+      "rel_path": "full_contract_pdf/Part_I/Development/PhasebioPharmaceuticalsInc_20200330_10-K_EX-10.21_12086810_EX-10.21_Development Agreement.pdf",
+      "format": "pdf",
+      "pages": 96,
+      "filing_type": "10-K/EX-10",
+      "sha256": "547717aded05b26b2828f9ca0f2ba2f5972c3e470f401aa1f3ec8ca50115aced",
+      "all_overrides_count": 7,
+      "all_gaps_count": 2,
+      "definitions_count": 189,
+      "overrides": [
+        {
+          "source_id": "Article 1",
+          "target_id": "Exhibit L",
+          "page_number": 3,
+          "verbatim": "copy of which is attached hereto as Exhibit L, as amended by that certain First Amendment to License Agreement dated January"
+        },
+        {
+          "source_id": "3.11",
+          "target_id": "Article 3",
+          "page_number": 32,
+          "verbatim": "Notwithstanding the foregoing, neither Party will provide the other"
+        },
+        {
+          "source_id": "3.14.2",
+          "target_id": "3.14",
+          "page_number": 36,
+          "verbatim": "Notwithstanding the foregoing, if a complaint pertains to the"
+        },
+        {
+          "source_id": "Section 6.2",
+          "target_id": "Article 14",
+          "page_number": 81,
+          "verbatim": "Notwithstanding the foregoing, (A) if this"
+        },
+        {
+          "source_id": "14.4.2",
+          "target_id": "14.2",
+          "page_number": 85,
+          "verbatim": "the amounts specified as being payable upon a given termination in Section 14.2 shall be in lieu of any claim for damages that SFJ"
+        }
+      ],
+      "external_gaps": [
+        {
+          "ref": "Schedule 1.96",
+          "ref_kind": "schedule",
+          "citing_page": 14,
+          "citing_verbatim": "AZ License as \u201cMEDI2452\u201d), as further defined by the protein sequence set forth in Schedule 1.96 to the AZ License."
+        },
+        {
+          "ref": "Schedule 7.6.1.1(b)",
+          "ref_kind": "schedule",
+          "citing_page": 56,
+          "citing_verbatim": "by PB, including without limitation the Collateral Accounts set forth on Schedule 7.6.1.1(b) to that certain disclosure letter, dated"
+        }
+      ]
+    },
+    {
+      "doc_id": "RevolutionMedicinesInc_20200117_S-1_EX-10.1_11948417_EX-10.1_Development Agreement.pdf",
+      "rel_path": "full_contract_pdf/Part_I/Development/RevolutionMedicinesInc_20200117_S-1_EX-10.1_11948417_EX-10.1_Development Agreement.pdf",
+      "format": "pdf",
+      "pages": 85,
+      "filing_type": "S-1/F-1/EX-10",
+      "sha256": "c121e4ad5edd67dfc1f829441964529d4ff2bf1f3a2f0402bdcc457bdd1f2768",
+      "all_overrides_count": 17,
+      "all_gaps_count": 14,
+      "definitions_count": 136,
+      "overrides": [
+        {
+          "source_id": "Article II",
+          "target_id": "2.10",
+          "page_number": 21,
+          "verbatim": "Notwithstanding anything to the contrary in Section 2.10(a), if the JRDC is unable to reach unanimous agreement on the"
+        },
+        {
+          "source_id": "4.2",
+          "target_id": "2.10",
+          "page_number": 31,
+          "verbatim": "or modified by mutual agreement of the Parties (i.e., Sanofi shall not have the right to exercise its final decision-making power under Section 2.10(b), [***]."
+        },
+        {
+          "source_id": "5.6",
+          "target_id": "2.10",
+          "page_number": 36,
+          "verbatim": "the matter will be escalated pursuant to Section 2.10 and (ii) notwithstanding anything to the contrary in Section 2.10(b), if such matter remains"
+        },
+        {
+          "source_id": "2.10",
+          "target_id": "Section 4.2",
+          "page_number": 25,
+          "verbatim": "Notwithstanding anything to the contrary in this Agreement, except as expressly set forth in Section 4.2(a)(i)(A) and, if applicable,"
+        },
+        {
+          "source_id": "Section 4.2_3",
+          "target_id": "2.8",
+          "page_number": 26,
+          "verbatim": "Notwithstanding anything to the contrary in Section 2.8(b)(i),"
+        }
+      ],
+      "external_gaps": [
+        {
+          "ref": "Exhibit A",
+          "ref_kind": "exhibit",
+          "citing_page": 7,
+          "citing_verbatim": "1.40 \u201cFTE Rate\u201d means the applicable rate set forth in Exhibit A of the Correspondence or in any Ancillary Agreement or exhibit thereto, which"
+        },
+        {
+          "ref": "Exhibit B",
+          "ref_kind": "exhibit",
+          "citing_page": 11,
+          "citing_verbatim": "agreement with prior to the Effective Date and which Person is listed on Exhibit B of the Correspondence, (b) any other Third Party to which Sanofi"
+        },
+        {
+          "ref": "Exhibit C",
+          "ref_kind": "exhibit",
+          "citing_page": 15,
+          "citing_verbatim": "1.113 \u201cSHP1 Inhibitor Criteria\u201d means [***], as set forth in Exhibit C of the Correspondence."
+        },
+        {
+          "ref": "Exhibit D",
+          "ref_kind": "exhibit",
+          "citing_page": 15,
+          "citing_verbatim": "1.116 \u201cSHP1-SHP2 Dual Inhibitor Criteria\u201d means [***], as set forth in Exhibit D of the Correspondence."
+        },
+        {
+          "ref": "Exhibit E",
+          "ref_kind": "exhibit",
+          "citing_page": 16,
+          "citing_verbatim": "1.120 \u201cSHP2 Inhibitor Criteria\u201d means [***], as set forth in Exhibit E of the Correspondence."
+        }
+      ]
+    },
+    {
+      "doc_id": "HarpoonTherapeuticsInc_20200312_10-K_EX-10.18_12051356_EX-10.18_Development Agreement_Option Agreement.pdf",
+      "rel_path": "full_contract_pdf/Part_I/Development/HarpoonTherapeuticsInc_20200312_10-K_EX-10.18_12051356_EX-10.18_Development Agreement_Option Agreement.pdf",
+      "format": "pdf",
+      "pages": 85,
+      "filing_type": "10-K/EX-10",
+      "sha256": "e6a88f40b961a68884e3a0e63e811f3f3e5cde4af7da80ff64e3a1c1cce744ef",
+      "all_overrides_count": 19,
+      "all_gaps_count": 0,
+      "definitions_count": 128,
+      "overrides": [
+        {
+          "source_id": "\u00a7 312.21_2",
+          "target_id": "\u00a7 312.21",
+          "page_number": 19,
+          "verbatim": "\u00a7312.21(b), as amended."
+        },
+        {
+          "source_id": "2.2.3",
+          "target_id": "2.2",
+          "page_number": 24,
+          "verbatim": "[***] Notwithstanding the foregoing, AbbVie may not, following the License"
+        },
+        {
+          "source_id": "3.1.2",
+          "target_id": "3.1",
+          "page_number": 26,
+          "verbatim": "If Harpoon [***] Notwithstanding the foregoing, if Harpoon [***], then Harpoon may seek resolution on the existence of such"
+        },
+        {
+          "source_id": "4.4",
+          "target_id": "Article 4_2",
+          "page_number": 35,
+          "verbatim": "Notwithstanding the foregoing, to the extent required by Applicable Law in a country or other jurisdiction in the"
+        },
+        {
+          "source_id": "5.6",
+          "target_id": "5.1.3",
+          "page_number": 38,
+          "verbatim": "5.6.1 Notwithstanding the exclusive licenses granted to AbbVie pursuant to Section 5.1.3,"
+        }
+      ],
+      "external_gaps": []
+    },
+    {
+      "doc_id": "UpjohnInc_20200121_10-12G_EX-2.6_11948692_EX-2.6_Manufacturing Agreement_ Supply Agreement.pdf",
+      "rel_path": "full_contract_pdf/Part_I/Manufacturing/UpjohnInc_20200121_10-12G_EX-2.6_11948692_EX-2.6_Manufacturing Agreement_ Supply Agreement.pdf",
+      "format": "pdf",
+      "pages": 82,
+      "filing_type": "10-12G/EX",
+      "sha256": "893909bf198d75e1b608756b10eea3b698b42cc0d5de30d984f0da48e797ecbb",
+      "all_overrides_count": 13,
+      "all_gaps_count": 5,
+      "definitions_count": 73,
+      "overrides": [
+        {
+          "source_id": "2.1_2",
+          "target_id": "2.1",
+          "page_number": 18,
+          "verbatim": "For clarity and notwithstanding anything contained herein, nothing in this Section 2.1(e)(i) (A) is intended to be"
+        },
+        {
+          "source_id": "2.9_2",
+          "target_id": "2.9",
+          "page_number": 28,
+          "verbatim": "preceding sentence, notwithstanding any provision of this Section 2.9 to the contrary, Manufacturer may transport and store the subject"
+        },
+        {
+          "source_id": "2.10_2",
+          "target_id": "2.10",
+          "page_number": 30,
+          "verbatim": "Notwithstanding anything to the contrary herein, except as expressly provided in Section 2.10(g),"
+        },
+        {
+          "source_id": "3.2_2",
+          "target_id": "3",
+          "page_number": 33,
+          "verbatim": "Notwithstanding the above, the price for Buy-Sell Materials will be updated annually in each year following the first Fiscal Year to"
+        },
+        {
+          "source_id": "4.3_2",
+          "target_id": "4.3",
+          "page_number": 39,
+          "verbatim": "Subject to Section 4.3(b), in the event that either Party desires to change, revise, modify or otherwise alter the"
+        }
+      ],
+      "external_gaps": [
+        {
+          "ref": "Attachment A",
+          "ref_kind": "attachment",
+          "citing_page": 4,
+          "citing_verbatim": "17.15 Entire Agreement Attachment A"
+        },
+        {
+          "ref": "Attachment B",
+          "ref_kind": "attachment",
+          "citing_page": 14,
+          "citing_verbatim": "form of Quality Agreement for each Facility is attached hereto as Attachment B."
+        },
+        {
+          "ref": "Attachment G",
+          "ref_kind": "attachment",
+          "citing_page": 32,
+          "citing_verbatim": "foregoing Price adjustment is attached hereto as Attachment G."
+        },
+        {
+          "ref": "Attachment D",
+          "ref_kind": "attachment",
+          "citing_page": 49,
+          "citing_verbatim": "and Anti-Corruption Principles set forth in Attachment D."
+        },
+        {
+          "ref": "Attachment C",
+          "ref_kind": "attachment",
+          "citing_page": 71,
+          "citing_verbatim": "substantially in the format attached as Attachment C to this Agreement."
+        }
+      ]
+    },
+    {
+      "doc_id": "AtnInternationalInc_20191108_10-Q_EX-10.1_11878541_EX-10.1_Maintenance Agreement.pdf",
+      "rel_path": "full_contract_pdf/Part_I/Maintenance/AtnInternationalInc_20191108_10-Q_EX-10.1_11878541_EX-10.1_Maintenance Agreement.pdf",
+      "format": "pdf",
+      "pages": 71,
+      "filing_type": "10-Q/EX-10",
+      "sha256": "70d0b708cb1858d18ebfc2711a44595a0e8f7d5256b305cf0d65a4fdb57a37cd",
+      "all_overrides_count": 1,
+      "all_gaps_count": 3,
+      "definitions_count": 61,
+      "overrides": [
+        {
+          "source_id": "2.13",
+          "target_id": "Exhibit B",
+          "page_number": 8,
+          "verbatim": "Notwithstanding the above, Delivery and Completion shall not be deemed to have occurred until Vendor"
+        }
+      ],
+      "external_gaps": [
+        {
+          "ref": "Schedule 14",
+          "ref_kind": "schedule",
+          "citing_page": 9,
+          "citing_verbatim": "Agreements within the time periods set forth on Schedule 14 to the Build Addendum."
+        },
+        {
+          "ref": "Schedule 3",
+          "ref_kind": "schedule",
+          "citing_page": 33,
+          "citing_verbatim": "accordance with the Structured Payments Schedule attached as Schedule 3 to the Build Addendum."
+        },
+        {
+          "ref": "Appendix F",
+          "ref_kind": "appendix",
+          "citing_page": 68,
+          "citing_verbatim": "Supplier\u2019s Business Continuity Plan that complies with the requirements set forth in Appendix F - Business"
+        }
+      ]
+    },
+    {
+      "doc_id": "ZogenixInc_20190509_10-Q_EX-10.2_11663313_EX-10.2_Distributor Agreement.pdf",
+      "rel_path": "full_contract_pdf/Part_I/Distributor/ZogenixInc_20190509_10-Q_EX-10.2_11663313_EX-10.2_Distributor Agreement.pdf",
+      "format": "pdf",
+      "pages": 68,
+      "filing_type": "10-Q/EX-10",
+      "sha256": "851e4e747a64d82c3c4ab64afe2c7956fd260b815af7818694d89015f6e0d41e",
+      "all_overrides_count": 8,
+      "all_gaps_count": 2,
+      "definitions_count": 66,
+      "overrides": [
+        {
+          "source_id": "4.2",
+          "target_id": "Article 4_2",
+          "page_number": 22,
+          "verbatim": "Notwithstanding the foregoing, if Zogenix asks Distributor to solely conduct any"
+        },
+        {
+          "source_id": "4.6",
+          "target_id": "Article 4_2",
+          "page_number": 23,
+          "verbatim": "Notwithstanding the foregoing, if a"
+        },
+        {
+          "source_id": "8.3",
+          "target_id": "Article 8_2",
+          "page_number": 36,
+          "verbatim": "Notwithstanding the foregoing, in the event a Party is required to make a disclosure of the other Party\u2019s Confidential Information"
+        },
+        {
+          "source_id": "8.5",
+          "target_id": "Article 8",
+          "page_number": 37,
+          "verbatim": "As of the Effective Date, the terms of this Article 8 shall supersede any prior"
+        },
+        {
+          "source_id": "12.2",
+          "target_id": "Article 12_2",
+          "page_number": 48,
+          "verbatim": "Notwithstanding the foregoing, (a) if such material breach (other than a payment breach), by its nature, is curable, but is not"
+        }
+      ],
+      "external_gaps": [
+        {
+          "ref": "Exhibit 4.2(a)",
+          "ref_kind": "exhibit",
+          "citing_page": 19,
+          "citing_verbatim": "Distributor will be attached to this Agreement as Exhibit 4.2(a) [***]."
+        },
+        {
+          "ref": "Exhibit 8.5(a)",
+          "ref_kind": "exhibit",
+          "citing_page": 36,
+          "citing_verbatim": "Japanese, in the form attached hereto as Exhibit 8.5(a), announcing the existence of this Agreement."
+        }
+      ]
+    },
+    {
+      "doc_id": "AimmuneTherapeuticsInc_20200205_8-K_EX-10.3_11967170_EX-10.3_Development Agreement.pdf",
+      "rel_path": "full_contract_pdf/Part_I/Development/AimmuneTherapeuticsInc_20200205_8-K_EX-10.3_11967170_EX-10.3_Development Agreement.pdf",
+      "format": "pdf",
+      "pages": 63,
+      "filing_type": "8-K/EX-10",
+      "sha256": "c4af82e1da4bc66a56b6a4533286c3e677e8f578eef0ea42c1087df116ae8f6b",
+      "all_overrides_count": 9,
+      "all_gaps_count": 0,
+      "definitions_count": 78,
+      "overrides": [
+        {
+          "source_id": "Article 1_2",
+          "target_id": "Article 13",
+          "page_number": 3,
+          "verbatim": "\u201cperson\u201d as defined in Section 13(d)(3) of the Securities Exchange Act of 1934, as amended, together with the rules and regulations promulgated"
+        },
+        {
+          "source_id": "2.1",
+          "target_id": "Article 2_2",
+          "page_number": 15,
+          "verbatim": "solely to Develop, Manufacture and Commercialize the Product in and for the Licensed Field\u037e provided that notwithstanding the foregoing, Xencor shall"
+        },
+        {
+          "source_id": "7.3.2",
+          "target_id": "7.3",
+          "page_number": 25,
+          "verbatim": "Notwithstanding the foregoing, Aimmune shall have no right to reduce payments due to Xencor under this Agreement by any amount paid to [***] in"
+        },
+        {
+          "source_id": "8.3",
+          "target_id": "Article 8_2",
+          "page_number": 26,
+          "verbatim": "Notwithstanding the foregoing, if (a) Aimmune"
+        },
+        {
+          "source_id": "9.4.2",
+          "target_id": "9.4",
+          "page_number": 31,
+          "verbatim": "Notwithstanding the foregoing, Xencor will have the right, at [***] expense,"
+        }
+      ],
+      "external_gaps": []
+    },
+    {
+      "doc_id": "SigaTechnologiesInc_20190603_8-K_EX-10.1_11695818_EX-10.1_Promotion Agreement.pdf",
+      "rel_path": "full_contract_pdf/Part_I/Promotion/SigaTechnologiesInc_20190603_8-K_EX-10.1_11695818_EX-10.1_Promotion Agreement.pdf",
+      "format": "pdf",
+      "pages": 60,
+      "filing_type": "8-K/EX-10",
+      "sha256": "61faf0deb528449f54b4183562084d6e807ea7beea7f141a9be753d21fa4be4f",
+      "all_overrides_count": 3,
+      "all_gaps_count": 1,
+      "definitions_count": 90,
+      "overrides": [
+        {
+          "source_id": "5.2",
+          "target_id": "Schedule 3",
+          "page_number": 20,
+          "verbatim": "follow the procedures described in Schedule 3 Safety Reporting Requirements, which may be amended from time-to-time, to ensure that adverse"
+        },
+        {
+          "source_id": "8.4",
+          "target_id": "Article 8",
+          "page_number": 31,
+          "verbatim": "Notwithstanding the foregoing, each Party will notify the other Party immediately in the event that any employee, consultant, contractor or agent"
+        },
+        {
+          "source_id": "Article 10",
+          "target_id": "Exhibit 10.1",
+          "page_number": 36,
+          "verbatim": "Notwithstanding the obligations set forth in Section 10.1, either Party or its respective Affiliates may disclose"
+        }
+      ],
+      "external_gaps": [
+        {
+          "ref": "Schedule 8.2(b)",
+          "ref_kind": "schedule",
+          "citing_page": 26,
+          "citing_verbatim": "Except as set forth on Schedule 8.2(b), (i) it has sufficient legal or beneficial title, ownership or license,"
+        }
+      ]
+    },
+    {
+      "doc_id": "ExactSciencesCorp_20180822_8-K_EX-10.1_11331629_EX-10.1_Promotion Agreement.pdf",
+      "rel_path": "full_contract_pdf/Part_I/Promotion/ExactSciencesCorp_20180822_8-K_EX-10.1_11331629_EX-10.1_Promotion Agreement.pdf",
+      "format": "pdf",
+      "pages": 59,
+      "filing_type": "8-K/EX-10",
+      "sha256": "78dd8c5b0a62eb5e2882313414cda9d77997b369d6bf19bb970d344790a169c7",
+      "all_overrides_count": 8,
+      "all_gaps_count": 6,
+      "definitions_count": 66,
+      "overrides": [
+        {
+          "source_id": "2.1_2",
+          "target_id": "2.1",
+          "page_number": 16,
+          "verbatim": "Notwithstanding any provision of this Section 2.1 to the contrary, (i) each Party will retain the rights,"
+        },
+        {
+          "source_id": "3.1_2",
+          "target_id": "3.1",
+          "page_number": 22,
+          "verbatim": "(iii) Notwithstanding the foregoing, this Section 3.1(c) shall not apply to (i) any transfer of rights to the Product in the"
+        },
+        {
+          "source_id": "3.2_2",
+          "target_id": "3_2",
+          "page_number": 27,
+          "verbatim": "(vii) Notwithstanding the foregoing, Exact may continue any binding commitments as of the Effective Date, including"
+        },
+        {
+          "source_id": "3.5_2",
+          "target_id": "3_2",
+          "page_number": 32,
+          "verbatim": "Notwithstanding the above, Pfizer agrees to invest its portion of Shared M&P Expense each Calendar"
+        },
+        {
+          "source_id": "7.2_2",
+          "target_id": "7.1",
+          "page_number": 51,
+          "verbatim": "Notwithstanding the foregoing Section 7.1, each Party may disclose to Third Parties Confidential Information"
+        }
+      ],
+      "external_gaps": [
+        {
+          "ref": "Exhibit 2.2(c)(iv)",
+          "ref_kind": "exhibit",
+          "citing_page": 17,
+          "citing_verbatim": "with Exhibit 2.2(c)(iv)\u037e"
+        },
+        {
+          "ref": "Exhibit 3.2(c)(i)",
+          "ref_kind": "exhibit",
+          "citing_page": 25,
+          "citing_verbatim": "immediately following the Launch Date, is attached hereto as Exhibit 3.2(c)(i) (the \u201cSales Deployment Plan\u201d)\u037e"
+        },
+        {
+          "ref": "Exhibit 3.3(b)",
+          "ref_kind": "exhibit",
+          "citing_page": 30,
+          "citing_verbatim": "minimum the categories set forth in Exhibit 3.3(b) and such other information that the JOC or JSC believes is necessary."
+        },
+        {
+          "ref": "Exhibit 3.4(a)",
+          "ref_kind": "exhibit",
+          "citing_page": 31,
+          "citing_verbatim": "by the applicable percentage set forth in the table on Exhibit 3.4(a), with such reduction to be deducted from remittance"
+        },
+        {
+          "ref": "Exhibit 3.2(d)",
+          "ref_kind": "exhibit",
+          "citing_page": 54,
+          "citing_verbatim": "Exhibit 3.2(d) to Third Parties following the effective date of termination\u037e provided that such amounts conform with the"
+        }
+      ]
+    },
+    {
+      "doc_id": "BloomEnergyCorp_20180321_DRSA (on S-1)_EX-10_11240356_EX-10_Maintenance Agreement.pdf",
+      "rel_path": "full_contract_pdf/Part_I/Maintenance/BloomEnergyCorp_20180321_DRSA (on S-1)_EX-10_11240356_EX-10_Maintenance Agreement.pdf",
+      "format": "pdf",
+      "pages": 56,
+      "filing_type": "S-1/F-1/EX-10",
+      "sha256": "f8d3645cbe61a17aa12b674c7d976683280319c14b2d0bb05345fe7cc111652d",
+      "all_overrides_count": 2,
+      "all_gaps_count": 0,
+      "definitions_count": 75,
+      "overrides": [
+        {
+          "source_id": "Section 2.5_2",
+          "target_id": "Section 7.1",
+          "page_number": 18,
+          "verbatim": "Operator will refund the Purchase Price of any such Bloom System to Owner notwithstanding Section 7.1. in which case Operator shall be deemed"
+        },
+        {
+          "source_id": "Section 9.18_2",
+          "target_id": "Article 9_2",
+          "page_number": 34,
+          "verbatim": "Notwithstanding the foregoing, a Party may disclose Confidential Information received by it to its actual or"
+        }
+      ],
+      "external_gaps": []
+    },
+    {
+      "doc_id": "ReynoldsConsumerProductsInc_20200121_S-1A_EX-10.22_11948918_EX-10.22_Service Agreement.pdf",
+      "rel_path": "full_contract_pdf/Part_I/Service/ReynoldsConsumerProductsInc_20200121_S-1A_EX-10.22_11948918_EX-10.22_Service Agreement.pdf",
+      "format": "pdf",
+      "pages": 52,
+      "filing_type": "S-1/F-1/EX-10",
+      "sha256": "06c01ec95512aca3c7e67cc6aaf99fe121c6ab50db7fb7c8d1f3797dad2f0098",
+      "all_overrides_count": 4,
+      "all_gaps_count": 0,
+      "definitions_count": 36,
+      "overrides": [
+        {
+          "source_id": "Section 2.1",
+          "target_id": "Exhibit A",
+          "page_number": 4,
+          "verbatim": "Notwithstanding the content of Exhibit A, RGHI"
+        },
+        {
+          "source_id": "Section 3.3",
+          "target_id": "Article III",
+          "page_number": 8,
+          "verbatim": "Notwithstanding the foregoing, if"
+        },
+        {
+          "source_id": "Section 7.4",
+          "target_id": "Section 7.2",
+          "page_number": 15,
+          "verbatim": "obtained pursuant to Section 7.2 herein\u037e provided that, in lieu of delivering all of the foregoing to the other Party, the relevant delivering Party may"
+        },
+        {
+          "source_id": "Section 10.8",
+          "target_id": "Article X",
+          "page_number": 20,
+          "verbatim": "Law or otherwise), without the prior written consent of the other Party\u037e provided, that notwithstanding the foregoing, any Party may assign any or all of"
+        }
+      ],
+      "external_gaps": []
+    },
+    {
+      "doc_id": "CytodynInc_20200109_10-Q_EX-10.5_11941634_EX-10.5_License Agreement.pdf",
+      "rel_path": "full_contract_pdf/Part_I/License_Agreements/CytodynInc_20200109_10-Q_EX-10.5_11941634_EX-10.5_License Agreement.pdf",
+      "format": "pdf",
+      "pages": 50,
+      "filing_type": "10-Q/EX-10",
+      "sha256": "7338829142b4005fa66bc899505d56e6ce46ab8e5ccde9fa69a5e2a9cfcb1452",
+      "all_overrides_count": 5,
+      "all_gaps_count": 1,
+      "definitions_count": 95,
+      "overrides": [
+        {
+          "source_id": "5.4",
+          "target_id": "Article 5",
+          "page_number": 18,
+          "verbatim": "Notwithstanding anything to the contrary in this Article 5 or any other section of this Agreement: (a) the Minimum"
+        },
+        {
+          "source_id": "8.3",
+          "target_id": "Article 8",
+          "page_number": 21,
+          "verbatim": "Notwithstanding the foregoing, if the JC"
+        },
+        {
+          "source_id": "8.5",
+          "target_id": "Article 8",
+          "page_number": 21,
+          "verbatim": "Notwithstanding the foregoing, in the event that the JC is unable to agree on whether to pursue a [***], the decision as to whether to pursue a [***]"
+        },
+        {
+          "source_id": "12.6",
+          "target_id": "Article 12",
+          "page_number": 37,
+          "verbatim": "Notwithstanding anything in this Article 12 or Section 14.2 of this Agreement to the contrary, as between the"
+        },
+        {
+          "source_id": "13.3",
+          "target_id": "Article 13",
+          "page_number": 39,
+          "verbatim": "Notwithstanding the foregoing, the Indemnitee\u2019s consent shall not be required of a settlement where: (i) there is no finding or admission of"
+        }
+      ],
+      "external_gaps": [
+        {
+          "ref": "Schedule 9.2(b)",
+          "ref_kind": "schedule",
+          "citing_page": 25,
+          "citing_verbatim": "The Existing Licenses are identified on Schedule 9.2(b)."
+        }
+      ]
+    },
+    {
+      "doc_id": "MANUFACTURERSSERVICESLTD_06_05_2000-EX-10.14-OUTSOURCING AGREEMENT.txt",
+      "rel_path": "full_contract_txt/MANUFACTURERSSERVICESLTD_06_05_2000-EX-10.14-OUTSOURCING AGREEMENT.txt",
+      "format": "txt",
+      "pages": 121,
+      "filing_type": "SEC-EX-10",
+      "sha256": "5cc2cbafdfe4b089bce0b1084cd4997a37f9a23b7c6307fec93a1777015fb690",
+      "all_overrides_count": 18,
+      "all_gaps_count": 17,
+      "definitions_count": 46,
+      "overrides": [
+        {
+          "source_id": "Section 1.0_2",
+          "target_id": "14.1",
+          "page_number": 2,
+          "verbatim": "1.1   \"Effective Date\" shall mean the time when the Parties have acknowledged in       the certificate to be provided pursuant to Sections 14.1 and 14.2 that       approval has been obtained for all Governmental Actions required by all     "
+        },
+        {
+          "source_id": "Section 1.0_2",
+          "target_id": "14.2",
+          "page_number": 2,
+          "verbatim": "1.1   \"Effective Date\" shall mean the time when the Parties have acknowledged in       the certificate to be provided pursuant to Sections 14.1 and 14.2 that       approval has been obtained for all Governmental Actions required by all     "
+        },
+        {
+          "source_id": "h_13",
+          "target_id": "Exhibit I",
+          "page_number": 37,
+          "verbatim": "2.0 Term SECTION I - WEDGE PRODUCTS in Supplement 1 to Attachment 1,       Statement of Work to the Agreement, as amended in item 3 of Amendment 005."
+        },
+        {
+          "source_id": "1_2",
+          "target_id": "Exhibit I",
+          "page_number": 44,
+          "verbatim": "Delete \"up to October 31, 1999 for SECTION I - WEDGE PRODUCTS to Supplement 1, Transition Services to Attachment 1, Statement of Work to the Agreement and through April 3, 1999 for SECTION II - SALE OF IBM SERVICES to Supplement 1, Transiti"
+        },
+        {
+          "source_id": "h_13",
+          "target_id": "Appendix 3",
+          "page_number": 37,
+          "verbatim": "2.0 Term SECTION I - WEDGE PRODUCTS in Supplement 1 to Attachment 1,       Statement of Work to the Agreement, as amended in item 3 of Amendment 005."
+        }
+      ],
+      "external_gaps": [
+        {
+          "ref": "Attachment 2",
+          "ref_kind": "attachment",
+          "citing_page": 1,
+          "citing_verbatim": "c)    Attachment 2: Employee list and Benefits Information"
+        },
+        {
+          "ref": "Attachment 3",
+          "ref_kind": "attachment",
+          "citing_page": 1,
+          "citing_verbatim": "d)    Attachment 3: Asset List"
+        },
+        {
+          "ref": "Attachment A",
+          "ref_kind": "attachment",
+          "citing_page": 4,
+          "citing_verbatim": "1.15  \"Product Attachment\" shall mean Attachments A through G of the Statement       of Work and Exhibit 1 to Supplement 1 of the Statement of Work to this       Agreement which describes the details of a specific transaction or series     "
+        },
+        {
+          "ref": "Exhibit 1",
+          "ref_kind": "exhibit",
+          "citing_page": 4,
+          "citing_verbatim": "1.15  \"Product Attachment\" shall mean Attachments A through G of the Statement       of Work and Exhibit 1 to Supplement 1 of the Statement of Work to this       Agreement which describes the details of a specific transaction or series     "
+        },
+        {
+          "ref": "Attachment H",
+          "ref_kind": "attachment",
+          "citing_page": 34,
+          "citing_verbatim": "Add to the Agreement as Attachment H, Product Attachment - Complementary Products, to Attachment 1, Statement of Work to the Agreement."
+        }
+      ]
+    },
+    {
+      "doc_id": "CERES,INC_01_25_2012-EX-10.20-Collaboration Agreement.txt",
+      "rel_path": "full_contract_txt/CERES,INC_01_25_2012-EX-10.20-Collaboration Agreement.txt",
+      "format": "txt",
+      "pages": 121,
+      "filing_type": "SEC-EX-10",
+      "sha256": "83b3bd9444f56aeb9d1d4e5191c6f717356bca0b5d8c8da05e910aa49ec0af7b",
+      "all_overrides_count": 5,
+      "all_gaps_count": 1,
+      "definitions_count": 42,
+      "overrides": [
+        {
+          "source_id": "h_23",
+          "target_id": "Schedule 1",
+          "page_number": 66,
+          "verbatim": "(\"CERES\"), as amended (the \"Agreement\") and to SCHEDULE 1 between the Institute of Grassland and Environmental Research (\"IGER\") and  Ceres, Inc."
+        },
+        {
+          "source_id": "h_40",
+          "target_id": "Schedule 1",
+          "page_number": 116,
+          "verbatim": "(\"CERES\"), as amended (the \"Agreement\") and to SCHEDULE 1 between the Institute of Grassland and Environmental Research (\"IGER\") and  Ceres, Inc."
+        },
+        {
+          "source_id": "h_42",
+          "target_id": "Schedule 1",
+          "page_number": 117,
+          "verbatim": "(\"CERES\") and dated April 1, 2007, as amended (\"Schedule 1\")."
+        },
+        {
+          "source_id": "h_42",
+          "target_id": "5",
+          "page_number": 118,
+          "verbatim": "The Parties agree to amend Article 5 PHD LEVEL SCIENTIFIC STAFF for CERES staff so as to read as follows:"
+        },
+        {
+          "source_id": "h_42",
+          "target_id": "16",
+          "page_number": 118,
+          "verbatim": "The Parties agree to amend Article 16 Term of Schedule 1 so as to read as follows:"
+        }
+      ],
+      "external_gaps": [
+        {
+          "ref": "Schedule 71",
+          "ref_kind": "schedule",
+          "citing_page": 89,
+          "citing_verbatim": "DONE OUTSIDE [***]  PROGRAM                                                                                                                                                                                                                     "
+        }
+      ]
+    },
+    {
+      "doc_id": "GOOSEHEADINSURANCE,INC_04_02_2018-EX-10.6-Franchise Agreement.txt",
+      "rel_path": "full_contract_txt/GOOSEHEADINSURANCE,INC_04_02_2018-EX-10.6-Franchise Agreement.txt",
+      "format": "txt",
+      "pages": 111,
+      "filing_type": "SEC-EX-10",
+      "sha256": "0c6be355977150d83d8f1ee5dd30f176e637a4e02df72b731131860b079f1b41",
+      "all_overrides_count": 0,
+      "all_gaps_count": 44,
+      "definitions_count": 41,
+      "overrides": [],
+      "external_gaps": [
+        {
+          "ref": "Exhibit A",
+          "ref_kind": "exhibit",
+          "citing_page": 1,
+          "citing_verbatim": "Exhibit A Declarations Page 1 1.2 The \"Approved Location\" under this Agreement will be: ."
+        },
+        {
+          "ref": "Exhibit I",
+          "ref_kind": "exhibit",
+          "citing_page": 1,
+          "citing_verbatim": "2 4.1 You elect to pay the Initial Franchise Fee in one of the following ways: (check only one): \u2610 In its entirety at the time you enter into this Agreement, in which case the amount of the Initial Franchise Fee shall be: ($ ). \u2610 You shall "
+        },
+        {
+          "ref": "Addendum D",
+          "ref_kind": "addendum",
+          "citing_page": 1,
+          "citing_verbatim": "Sales Reporting 6 5 Franchised Business Commencement 9 6 Operating Principal, Personnel, And Training 11 7 Purchase of Products and Services 13 8 Your Duties 15 9 Proprietary Marks 20 10 Confidential Brand Standards Manuals 23 11 Confidenti"
+        },
+        {
+          "ref": "Exhibit G",
+          "ref_kind": "exhibit",
+          "citing_page": 3,
+          "citing_verbatim": "The street address of the location for the Franchised Business approved under this Agreement is specified in Exhibit A to this Agreement, and is referred to as the \"Approved Location.\" 1.2.1 When this Agreement is signed, if you have not ye"
+        },
+        {
+          "ref": "Exhibit D",
+          "ref_kind": "exhibit",
+          "citing_page": 10,
+          "citing_verbatim": "Among other things, to implement this point, you agree to sign and return to us our current form of \"ACH\u2014Authorization Agreement for Prearranged Payments (Direct Debits),\" a copy of which is attached to this Agreement as Exhibit D (and any "
+        }
+      ]
+    },
+    {
+      "doc_id": "Array BioPharma Inc. - LICENSE, DEVELOPMENT AND COMMERCIALIZATION AGREEMENT.txt",
+      "rel_path": "full_contract_txt/Array BioPharma Inc. - LICENSE, DEVELOPMENT AND COMMERCIALIZATION AGREEMENT.txt",
+      "format": "txt",
+      "pages": 103,
+      "filing_type": "SEC-EX-10",
+      "sha256": "94706869d0da15fd791d8c9104959513c48271a91977b4701291184d1606c969",
+      "all_overrides_count": 6,
+      "all_gaps_count": 2,
+      "definitions_count": 102,
+      "overrides": [
+        {
+          "source_id": "Article I",
+          "target_id": "2.4",
+          "page_number": 2,
+          "verbatim": "Notwithstanding the foregoing or Section 1.18 (Data) below, but subject to Section 2.4 (Future Third Party Partners), Array Know-How shall in any case include all such items that are generated by or under authority of Array, or any of its A"
+        },
+        {
+          "source_id": "4.1",
+          "target_id": "3.1",
+          "page_number": 29,
+          "verbatim": "Notwithstanding Section 3.1(b)(viii) above, Ono shall have the right to authorize the protocol for Investigator Sponsored Clinical Study in the Ono Territory and support such Clinical Study at Ono's own discretion so long as such study does"
+        },
+        {
+          "source_id": "4.4",
+          "target_id": "Article IV",
+          "page_number": 33,
+          "verbatim": "Notwithstanding the foregoing, in the event that Ono is the Non-Performing Party and the PMDA (or MHLW), based on the fact that the Declined Clinical Study utilized clinical sites in Japan, compels Ono to file for a new or expanded Marketin"
+        },
+        {
+          "source_id": "11.2",
+          "target_id": "h_3",
+          "page_number": 67,
+          "verbatim": "Notwithstanding the foregoing, either Party may elect not to support the filing, prosecution and maintenance of all or part of any Joint Patent in any country in the world."
+        },
+        {
+          "source_id": "Article XIV",
+          "target_id": "13.5",
+          "page_number": 79,
+          "verbatim": "Notwithstanding the foregoing, if Ono terminates this Agreement with respect to a Product pursuant to Section 13.5(a), Ono shall not be obligated to continue to sponsor or conduct any Clinical Studies with respect to such Product under Sect"
+        }
+      ],
+      "external_gaps": [
+        {
+          "ref": "Exhibit 1.56(a)",
+          "ref_kind": "exhibit",
+          "citing_page": 14,
+          "citing_verbatim": "1.51 \"Product Trademarks\" means: (a) the product-specific trademarks owned or Controlled by Array and designated by Array for use with Products containing Binimetinib, as reflected on Exhibit 1.56(a);"
+        },
+        {
+          "ref": "Exhibit 1.56(b)",
+          "ref_kind": "exhibit",
+          "citing_page": 14,
+          "citing_verbatim": "(b) the product-specific trademarks owned or Controlled by Array and designated by Array for use with Products containing Encorafenib, as reflected on Exhibit 1.56(b); and (c) any other product-specific trademark(s) and service mark(s) as m"
+        }
+      ]
+    },
+    {
+      "doc_id": "MRSFIELDSORIGINALCOOKIESINC_01_29_1998-EX-10-FRANCHISE AGREEMENT.txt",
+      "rel_path": "full_contract_txt/MRSFIELDSORIGINALCOOKIESINC_01_29_1998-EX-10-FRANCHISE AGREEMENT.txt",
+      "format": "txt",
+      "pages": 93,
+      "filing_type": "SEC-EX-10",
+      "sha256": "8e2adddb58dd5ac9a6ee447d09375f65b6121162f13a8e1fcd3339044aab2868",
+      "all_overrides_count": 2,
+      "all_gaps_count": 10,
+      "definitions_count": 4,
+      "overrides": [
+        {
+          "source_id": "h_23",
+          "target_id": "4",
+          "page_number": 20,
+          "verbatim": "Notwithstanding  the  provisions  of this Section  4.I., Franchisee  acknowledges and agrees that his failure to pay all amounts when due shall constitute grounds for termination of this Agreement."
+        },
+        {
+          "source_id": "h_80",
+          "target_id": "17",
+          "page_number": 60,
+          "verbatim": "Notwithstanding Section 17.B., if Franchisee is in full compliance with this  Agreement,  Franchisee may transfer this Agreement to a corporation  which conducts no business  other than the Pretzel  Time Unit and in which  Franchisee mainta"
+        }
+      ],
+      "external_gaps": [
+        {
+          "ref": "Exhibit A",
+          "ref_kind": "exhibit",
+          "citing_page": 8,
+          "citing_verbatim": "Franchisee's application and the Site have been approved by Pretzel Time in reliance upon all of the  representations  made in such  application  and the Franchisee's  Acknowledgments and Representations  Statement, a copy of which is attac"
+        },
+        {
+          "ref": "Exhibit B",
+          "ref_kind": "exhibit",
+          "citing_page": 10,
+          "citing_verbatim": "\"Owner\" - Each person or entity  holding  direct or indirect,  legal or beneficial Ownership Interests (defined below) in Franchisee and each person who has other direct or indirect property rights in Franchisee,  this Agreement, the Franch"
+        },
+        {
+          "ref": "Exhibit D",
+          "ref_kind": "exhibit",
+          "citing_page": 13,
+          "citing_verbatim": "Franchisee shall cause all Principal Owners,  and their spouses,  as of the Effective Date to execute and deliver to Pretzel Time concurrently with this Agreement,  and all persons or entities which become Principal Owners, and their spouse"
+        },
+        {
+          "ref": "Exhibit W",
+          "ref_kind": "exhibit",
+          "citing_page": 26,
+          "citing_verbatim": "Franchisee  shall submit to Pretzel Time a list of desired locations on the Location Agreement attached hereto as Exhibit W or if Pretzel  Time  directs on a form  prepared  by Pretzel  Time and  attached hereto as Exhibit F, and  Pretzel  "
+        },
+        {
+          "ref": "Exhibit F",
+          "ref_kind": "exhibit",
+          "citing_page": 26,
+          "citing_verbatim": "Franchisee  shall submit to Pretzel Time a list of desired locations on the Location Agreement attached hereto as Exhibit W or if Pretzel  Time  directs on a form  prepared  by Pretzel  Time and  attached hereto as Exhibit F, and  Pretzel  "
+        }
+      ]
+    },
+    {
+      "doc_id": "GRANTIERRAENERGYINC_05_07_2012-EX-10.6-TRANSPORTATION CONTRACT.txt",
+      "rel_path": "full_contract_txt/GRANTIERRAENERGYINC_05_07_2012-EX-10.6-TRANSPORTATION CONTRACT.txt",
+      "format": "txt",
+      "pages": 90,
+      "filing_type": "SEC-EX-10",
+      "sha256": "4ec387ff502a51ad3a0768c4578497809805b32a8b23620e10c1b8347b9734ef",
+      "all_overrides_count": 2,
+      "all_gaps_count": 3,
+      "definitions_count": 5,
+      "overrides": [
+        {
+          "source_id": "h_10",
+          "target_id": "5",
+          "page_number": 29,
+          "verbatim": "CLAUSE 5 FEES     5.1 The Pipeline fee shall correspond to the rate established according to the methodology to set out rates pursuant to resolution 124386 of 2010  from the Ministry of Mines and Energy as amended or superseded."
+        },
+        {
+          "source_id": "3.5",
+          "target_id": "6",
+          "page_number": 72,
+          "verbatim": "Notwithstanding the foregoing, if the promissory note and that was the letter of instructions has completed one year, said documents must be  updated for this period and the subsequent ratification or denial of the credit granted by ECOPETR"
+        }
+      ],
+      "external_gaps": [
+        {
+          "ref": "Schedule 33",
+          "ref_kind": "schedule",
+          "citing_page": 19,
+          "citing_verbatim": "CLAUSE 22 SANCTIONS TO OPERATING AGENTS FOR NON-PERFORMANCE OF THE TRANSPORTATION SCHEDULE  33     CLAUSE 23 HYDROCARBON AFFECTED BY LITIGATION 34     CLAUSE 24 INVESTMENTS IN THE PIPELINE  35     CLAUSE 25 SOLE RISK PROPOSALS  36     CLAUS"
+        },
+        {
+          "ref": "Schedule 8.2.1",
+          "ref_kind": "schedule",
+          "citing_page": 32,
+          "citing_verbatim": "8.2 Nomination Scheme and Transportation Schedules     8.2.1 Nominations are accepted and scheduled independently from the incoming restrictions to other systems, upon which there is no  responsibility from the Transporter to make these sch"
+        },
+        {
+          "ref": "Schedule 22.1",
+          "ref_kind": "schedule",
+          "citing_page": 49,
+          "citing_verbatim": "CLAUSE 22 SANCTIONS TO OPERATING AGENTS FOR NON-PERFORMANCE OF THE TRANSPORTATION SCHEDULE     22.1 Each of the nominations made by Senders and Third parties shall constitute their commitment to comply with the delivery and withdrawal  sche"
+        }
+      ]
+    },
+    {
+      "doc_id": "Monsanto Company - SECOND A_R EXCLUSIVE AGENCY AND MARKETING AGREEMENT .txt",
+      "rel_path": "full_contract_txt/Monsanto Company - SECOND A_R EXCLUSIVE AGENCY AND MARKETING AGREEMENT .txt",
+      "format": "txt",
+      "pages": 83,
+      "filing_type": "SEC-EX-10",
+      "sha256": "23efebbaa834db98f870bf4659ac32f37fe481ddddd32dee560f343aefc8c270",
+      "all_overrides_count": 19,
+      "all_gaps_count": 8,
+      "definitions_count": 90,
+      "overrides": [
+        {
+          "source_id": "Article 1_2",
+          "target_id": "Schedule 1.1",
+          "page_number": 3,
+          "verbatim": "\"Activated Included Markets\" means those Included Markets that are currently being serviced by the Agent, which are listed on Schedule 1.1(a); provided, that the Activated Included Markets may be modified from time to time pursuant to Secti"
+        },
+        {
+          "source_id": "Article 1_2",
+          "target_id": "Section 2.5",
+          "page_number": 3,
+          "verbatim": "\"Activated Included Markets\" means those Included Markets that are currently being serviced by the Agent, which are listed on Schedule 1.1(a); provided, that the Activated Included Markets may be modified from time to time pursuant to Secti"
+        },
+        {
+          "source_id": "Section 2.5_2",
+          "target_id": "Section 2.5",
+          "page_number": 16,
+          "verbatim": "(a) Subject to the terms of this Section 2.5, the Included Markets, the Activated Included Markets or the Excluded Markets may be amended from time to time as more particularly set forth below."
+        },
+        {
+          "source_id": "Section 2.5_2",
+          "target_id": "Article 2_2",
+          "page_number": 17,
+          "verbatim": "(f) Notwithstanding the foregoing, neither party shall have any obligation with respect to any Unactivated Included Market unless and until the Steering Committee approves commencement of distribution of Roundup Products in such market for "
+        },
+        {
+          "source_id": "Section 3.2_2",
+          "target_id": "Article 3_2",
+          "page_number": 22,
+          "verbatim": "Notwithstanding the foregoing, where the Agent utilizes a third-party distributor, in circumstances as the Agent and Monsanto may agree, Monsanto may perform order taking, order processing and/or invoicing for the Roundup Products as the Ag"
+        }
+      ],
+      "external_gaps": [
+        {
+          "ref": "Schedule 1.1(a)",
+          "ref_kind": "schedule",
+          "citing_page": 2,
+          "citing_verbatim": "LIST OF EXHIBITS  Exhibit D: Permitted Products LIST OF SCHEDULES    Schedule 1.1(a): Activated Included Markets  Schedule 1.1(b): Roundup Products  Schedule 2.2(a): Annual Business Plan Template  Schedule 3.2 (d): Form of Reconciliation St"
+        },
+        {
+          "ref": "Schedule 1.1(b)",
+          "ref_kind": "schedule",
+          "citing_page": 2,
+          "citing_verbatim": "LIST OF EXHIBITS  Exhibit D: Permitted Products LIST OF SCHEDULES    Schedule 1.1(a): Activated Included Markets  Schedule 1.1(b): Roundup Products  Schedule 2.2(a): Annual Business Plan Template  Schedule 3.2 (d): Form of Reconciliation St"
+        },
+        {
+          "ref": "Schedule 6.11(a)",
+          "ref_kind": "schedule",
+          "citing_page": 2,
+          "citing_verbatim": "LIST OF EXHIBITS  Exhibit D: Permitted Products LIST OF SCHEDULES    Schedule 1.1(a): Activated Included Markets  Schedule 1.1(b): Roundup Products  Schedule 2.2(a): Annual Business Plan Template  Schedule 3.2 (d): Form of Reconciliation St"
+        },
+        {
+          "ref": "Schedule 6.11(f)",
+          "ref_kind": "schedule",
+          "citing_page": 2,
+          "citing_verbatim": "LIST OF EXHIBITS  Exhibit D: Permitted Products LIST OF SCHEDULES    Schedule 1.1(a): Activated Included Markets  Schedule 1.1(b): Roundup Products  Schedule 2.2(a): Annual Business Plan Template  Schedule 3.2 (d): Form of Reconciliation St"
+        },
+        {
+          "ref": "Schedule 3.3(c)",
+          "ref_kind": "schedule",
+          "citing_page": 4,
+          "citing_verbatim": "\"Allocated\" means allocated pursuant to the Allocation Rules set forth in Schedule 3.3(c) hereof."
+        }
+      ]
+    },
+    {
+      "doc_id": "BERKELEYLIGHTS,INC_06_26_2020-EX-10.12-COLLABORATION AGREEMENT.txt",
+      "rel_path": "full_contract_txt/BERKELEYLIGHTS,INC_06_26_2020-EX-10.12-COLLABORATION AGREEMENT.txt",
+      "format": "txt",
+      "pages": 79,
+      "filing_type": "SEC-EX-10",
+      "sha256": "cdd87a59c56a0bdbef6d4fa88a739471be81d90fec6a92327698a7f359a8302d",
+      "all_overrides_count": 9,
+      "all_gaps_count": 3,
+      "definitions_count": 112,
+      "overrides": [
+        {
+          "source_id": "h_1",
+          "target_id": "Schedule 1.18",
+          "page_number": 3,
+          "verbatim": "1.18 \"BLI Terms and Conditions\" means those terms and conditions set forth in Schedule 1.18 (BLI Terms and Conditions) and the Product Warranty, as such may be amended from time to time by BLI, [***]."
+        },
+        {
+          "source_id": "h_1",
+          "target_id": "9.1",
+          "page_number": 5,
+          "verbatim": "1.32 \"Commercial Services\" means any [***] activities conducted by Ginkgo or any sublicensee under the rights granted to Ginkgo by BLI in Section 9.1.1 (Scope of Grants) in the Licensed Field (a) under an agreement or arrangement of Ginkgo "
+        },
+        {
+          "source_id": "2.2",
+          "target_id": "Schedule 2.2.2",
+          "page_number": 15,
+          "verbatim": "Subject to the requirements of Section 2.2.2 (Committed Workflows), from time to time during the Term, the Parties shall discuss in good faith entering into work plans setting forth the activities to be undertaken by the Parties to develop "
+        },
+        {
+          "source_id": "2.4",
+          "target_id": "2.3",
+          "page_number": 20,
+          "verbatim": "Notwithstanding anything to the contrary in this Agreement, neither Party will be required to conduct any activity to develop a Workflow other than those activities allocated to it in a Workflow Development Plan and no proposed Workflow Dev"
+        },
+        {
+          "source_id": "6.2",
+          "target_id": "h_1",
+          "page_number": 38,
+          "verbatim": "Notwithstanding the foregoing, in the event that a Change in Control of an existing (as of the Effective Date or at any time during the Term) Third Party BLI customer results in such customer being controlled [***] following the date such T"
+        }
+      ],
+      "external_gaps": [
+        {
+          "ref": "Exhibit A-1",
+          "ref_kind": "exhibit",
+          "citing_page": 15,
+          "citing_verbatim": "If the JRC approves a proposed Workflow Development Plan, such proposed plan shall be deemed a \"Workflow Development Plan\" under this Agreement and attached to this Agreement as an Exhibit (the first approved Workflow Development Plan to be"
+        },
+        {
+          "ref": "Exhibit A-2",
+          "ref_kind": "exhibit",
+          "citing_page": 15,
+          "citing_verbatim": "If the JRC approves a proposed Workflow Development Plan, such proposed plan shall be deemed a \"Workflow Development Plan\" under this Agreement and attached to this Agreement as an Exhibit (the first approved Workflow Development Plan to be"
+        },
+        {
+          "ref": "Exhibit A-3",
+          "ref_kind": "exhibit",
+          "citing_page": 15,
+          "citing_verbatim": "If the JRC approves a proposed Workflow Development Plan, such proposed plan shall be deemed a \"Workflow Development Plan\" under this Agreement and attached to this Agreement as an Exhibit (the first approved Workflow Development Plan to be"
+        }
+      ]
+    },
+    {
+      "doc_id": "Microgenics Corporation - Collaborative Development and Commercialization Agreement.txt",
+      "rel_path": "full_contract_txt/Microgenics Corporation - Collaborative Development and Commercialization Agreement.txt",
+      "format": "txt",
+      "pages": 70,
+      "filing_type": "SEC-EX-10",
+      "sha256": "75afb072cf4dbafd060c40ac37f1e6acaeaeeb606469bc4e5268c6096d16dd6c",
+      "all_overrides_count": 1,
+      "all_gaps_count": 8,
+      "definitions_count": 46,
+      "overrides": [
+        {
+          "source_id": "4.2.2",
+          "target_id": "Exhibit 10.5",
+          "page_number": 25,
+          "verbatim": "Notwithstanding the foregoing, except as otherwise provided in, and subject to the terms and conditions of, this Agreement: (a) [***], with appropriate consideration of the interests of [***], will have [***] that impact the development,"
+        }
+      ],
+      "external_gaps": [
+        {
+          "ref": "Exhibit A",
+          "ref_kind": "exhibit",
+          "citing_page": 1,
+          "citing_verbatim": "1.2 \"Achaogen Materials\" shall mean the materials set forth in Exhibit A."
+        },
+        {
+          "ref": "Exhibit B",
+          "ref_kind": "exhibit",
+          "citing_page": 1,
+          "citing_verbatim": "1.3 \"Achaogen Patents\" shall mean the Patents and Patent applications set forth in Exhibit B hereto."
+        },
+        {
+          "ref": "Exhibit C",
+          "ref_kind": "exhibit",
+          "citing_page": 4,
+          "citing_verbatim": "es (a) that were developed under the Antibody Development Agreement, or (b) that produce Microgenics [***] Antibodies and are Controlled by Microgenics and listed in Exhibit C, as such Exhibit may be amended from time to time upon the mutua"
+        },
+        {
+          "ref": "Exhibit E",
+          "ref_kind": "exhibit",
+          "citing_page": 5,
+          "citing_verbatim": "1.22 \"Primary Countries\" shall mean (a) the countries set forth on  Exhibit E  and (b) any other country in the Territory which the Parties mutually agree in writing shall be a Primary Country in accordance with Section 4.2.5, in each case,"
+        },
+        {
+          "ref": "Exhibit F",
+          "ref_kind": "exhibit",
+          "citing_page": 5,
+          "citing_verbatim": "1.23 \"Project Plan\" shall mean the plan of work to be conducted under the Research Program pursuant to Section 2.1 (Project Plan) hereof as attached as Exhibit F."
+        }
+      ]
+    },
+    {
+      "doc_id": "INNOVIVA,INC_08_07_2014-EX-10.1-COLLABORATION AGREEMENT.txt",
+      "rel_path": "full_contract_txt/INNOVIVA,INC_08_07_2014-EX-10.1-COLLABORATION AGREEMENT.txt",
+      "format": "txt",
+      "pages": 70,
+      "filing_type": "SEC-EX-10",
+      "sha256": "6885da43f470be15f67ecf5be03d1006d27cf88e11aeef8bf478d81f71e0c7e2",
+      "all_overrides_count": 0,
+      "all_gaps_count": 2,
+      "definitions_count": 13,
+      "overrides": [],
+      "external_gaps": [
+        {
+          "ref": "Schedule 1.19",
+          "ref_kind": "schedule",
+          "citing_page": 3,
+          "citing_verbatim": "ARTICLE 16 MISCELLANEOUS   50   16.1 Relationship of the Parties   50   16.2 Registration and Filing of This Agreement   51   16.3 Force Majeure   51   16.4 Governing Law   51   16.5 Attorneys' Fees and Related Costs   51   16.6 Assignment "
+        },
+        {
+          "ref": "Schedule 6.1.2",
+          "ref_kind": "schedule",
+          "citing_page": 27,
+          "citing_verbatim": "and expenses associated with the Commercialization of Collaboration Products for sale or distribution.   (a) GSK shall have the sole right and responsibility to distribute, sell, record sales and collect payments for Collaboration Products."
+        }
+      ]
+    },
+    {
+      "doc_id": "BELLICUMPHARMACEUTICALS,INC_05_07_2019-EX-10.1-Supply Agreement.txt",
+      "rel_path": "full_contract_txt/BELLICUMPHARMACEUTICALS,INC_05_07_2019-EX-10.1-Supply Agreement.txt",
+      "format": "txt",
+      "pages": 76,
+      "filing_type": "SEC-EX-10",
+      "sha256": "bc45f0f30bd60138b5bc89c935b96f23707000482795a0939524c54517daca38",
+      "all_overrides_count": 13,
+      "all_gaps_count": 1,
+      "definitions_count": 52,
+      "overrides": [
+        {
+          "source_id": "Article 1",
+          "target_id": "Exhibit A",
+          "page_number": 2,
+          "verbatim": "\"Agreement\" means this Supply Agreement, including Exhibits A, B, C, D, E, F and G attached hereto and incorporated herein, as amended from time to time in accordance with Section 20.3 hereof."
+        },
+        {
+          "source_id": "Article 1",
+          "target_id": "Exhibit B",
+          "page_number": 2,
+          "verbatim": "\"Agreement\" means this Supply Agreement, including Exhibits A, B, C, D, E, F and G attached hereto and incorporated herein, as amended from time to time in accordance with Section 20.3 hereof."
+        },
+        {
+          "source_id": "6.1",
+          "target_id": "Exhibit B",
+          "page_number": 38,
+          "verbatim": "Miltenyi shall ensure that, at the time of Delivery the remaining shelf life of each shipped Miltenyi Product shall be no less than the minimum shelf life set forth in Exhibit B as such Exhibit B Module may be amended from time to time by w"
+        },
+        {
+          "source_id": "Article 1",
+          "target_id": "Exhibit C",
+          "page_number": 2,
+          "verbatim": "\"Agreement\" means this Supply Agreement, including Exhibits A, B, C, D, E, F and G attached hereto and incorporated herein, as amended from time to time in accordance with Section 20.3 hereof."
+        },
+        {
+          "source_id": "Article 1",
+          "target_id": "Exhibit D",
+          "page_number": 2,
+          "verbatim": "\"Agreement\" means this Supply Agreement, including Exhibits A, B, C, D, E, F and G attached hereto and incorporated herein, as amended from time to time in accordance with Section 20.3 hereof."
+        }
+      ],
+      "external_gaps": [
+        {
+          "ref": "Exhibit 10.1",
+          "ref_kind": "exhibit",
+          "citing_page": 1,
+          "citing_verbatim": "Exhibit 10.1 [***] = Certain confidential information contained in this document, marked by brackets, has been omitted because it is both (i) not material and (ii) would likely be competitively harmful if publicly disclosed."
+        }
+      ]
+    },
+    {
+      "doc_id": "DovaPharmaceuticalsInc_20181108_10-Q_EX-10.2_11414857_EX-10.2_Promotion Agreement.txt",
+      "rel_path": "full_contract_txt/DovaPharmaceuticalsInc_20181108_10-Q_EX-10.2_11414857_EX-10.2_Promotion Agreement.txt",
+      "format": "txt",
+      "pages": 67,
+      "filing_type": "10-Q/EX-10",
+      "sha256": "7bda458cd689faa8bcde9f8f3e625ecb93b04de3a772d95988aba4f803d04900",
+      "all_overrides_count": 14,
+      "all_gaps_count": 0,
+      "definitions_count": 50,
+      "overrides": [
+        {
+          "source_id": "4.1_2",
+          "target_id": "13.8",
+          "page_number": 19,
+          "verbatim": "The Parties agree that such team may be added or removed by the mutual written agreement of the Parties without the need to amend this Agreement in accordance with Section 13.8."
+        },
+        {
+          "source_id": "4.2.1",
+          "target_id": "4.2_2",
+          "page_number": 20,
+          "verbatim": "If the Parties cannot agree on the Alternate Product during such period, then Valeant may give to Dova a written notice (the \"Alternate Product Notice\") designating the proposed Alternate Product as the Alternate Product and, effective [***"
+        },
+        {
+          "source_id": "5.3_2",
+          "target_id": "Article 5",
+          "page_number": 33,
+          "verbatim": "Notwithstanding the foregoing provisions of this ARTICLE 5, each Party shall be responsible for its own federal, state and local government pricing reporting and payment transparency reporting in the Territory arising from its Product promo"
+        },
+        {
+          "source_id": "6.3_2",
+          "target_id": "4.2.2",
+          "page_number": 37,
+          "verbatim": "Notwithstanding the foregoing, if the reason for any late payment is resulting from or arising out of any act or omission on the part of Valeant, including but not limited to any delay providing the requisite reports in Section 4.2.2, or th"
+        },
+        {
+          "source_id": "Article 11_2",
+          "target_id": "11.4",
+          "page_number": 53,
+          "verbatim": "NOTWITHSTANDING ANY OTHER PROVISION CONTAINED HEREIN (OTHER THAN AS SET FORTH IN THE SECOND SENTENCE OF THIS SECTION 11.4), IN NO EVENT SHALL DOVA (OR ITS AFFILIATES) OR VALEANT (OR ITS AFFILIATES) BE LIABLE TO THE OTHER OR ANY OF THE OTHER"
+        }
+      ],
+      "external_gaps": []
+    },
+    {
+      "doc_id": "KINGPHARMACEUTICALSINC_08_09_2006-EX-10.1-PROMOTION AGREEMENT.txt",
+      "rel_path": "full_contract_txt/KINGPHARMACEUTICALSINC_08_09_2006-EX-10.1-PROMOTION AGREEMENT.txt",
+      "format": "txt",
+      "pages": 66,
+      "filing_type": "SEC-EX-10",
+      "sha256": "92a552b93eee815071993af2c822aa2133f5588b3bf6dcec3de7e07bfa542d6a",
+      "all_overrides_count": 7,
+      "all_gaps_count": 0,
+      "definitions_count": 89,
+      "overrides": [
+        {
+          "source_id": "h_6",
+          "target_id": "Section 4.9",
+          "page_number": 2,
+          "verbatim": "Section 1.13 \"Baseline Percentage\" means the percentage determined by dividing (a) the total amount of unit sales for Product based on prescriptions written by Professionals on the Depomed Physician List during the two complete Agreement Qu"
+        },
+        {
+          "source_id": "Section 1.14",
+          "target_id": "Section 4.9",
+          "page_number": 4,
+          "verbatim": "Section 1.29 \"Depomed Physician List\" means the list of Professionals to whom the Depomed Sales Force may present Details, as such list may be amended from time to time as contemplated by this Agreement; provided that the list must conform "
+        },
+        {
+          "source_id": "Section 1.50",
+          "target_id": "Section 4.1",
+          "page_number": 5,
+          "verbatim": "Section 1.52 \"King Physician List\" means the list of Professionals to whom the King Sales Force presents Details agreed to in writing prior to the Effective Date, as such list may be amended from time to time as part of the Annual Plan or i"
+        },
+        {
+          "source_id": "Section 1.50",
+          "target_id": "Schedule 1.56",
+          "page_number": 6,
+          "verbatim": "The initial Launch Plan describing a summary of the plan and schedule for commercial launch is attached hereto as Schedule 1.56, which plan will be amended by the JCC in accordance with Section 4.5."
+        },
+        {
+          "source_id": "Section 1.50",
+          "target_id": "Section 4.5",
+          "page_number": 6,
+          "verbatim": "The initial Launch Plan describing a summary of the plan and schedule for commercial launch is attached hereto as Schedule 1.56, which plan will be amended by the JCC in accordance with Section 4.5."
+        }
+      ],
+      "external_gaps": []
+    },
+    {
+      "doc_id": "FOUNDATIONMEDICINE,INC_02_02_2015-EX-10.2-Collaboration Agreement.txt",
+      "rel_path": "full_contract_txt/FOUNDATIONMEDICINE,INC_02_02_2015-EX-10.2-Collaboration Agreement.txt",
+      "format": "txt",
+      "pages": 64,
+      "filing_type": "SEC-EX-10",
+      "sha256": "75ee54e34508350f537d8c765a2567c3ab99bbd7533fac6880739d5b850f53ce",
+      "all_overrides_count": 7,
+      "all_gaps_count": 4,
+      "definitions_count": 109,
+      "overrides": [
+        {
+          "source_id": "6.1.5.5",
+          "target_id": "6.1.5",
+          "page_number": 31,
+          "verbatim": "Notwithstanding the foregoing, neither Party may exercise deciding authority (i) to impose resource or financial burdens on the other Party for a Work Stream beyond the scope set forth in an agreed upon R&D Plan for such Work Stream or Rese"
+        },
+        {
+          "source_id": "12.8",
+          "target_id": "12",
+          "page_number": 46,
+          "verbatim": "Notwithstanding the above, Roche shall not enter into any settlement of any such claim without the prior written consent of FMI if such settlement would require FMI to be subject to an injunction or to make any monetary payment to Roche or "
+        },
+        {
+          "source_id": "16.2",
+          "target_id": "16.1",
+          "page_number": 52,
+          "verbatim": "Notwithstanding the obligation of non-use and non-disclosure set forth in Section 16.1, the Parties recognize the need for certain exceptions to this obligation, specifically set forth below, with respect to press releases, patent rights, p"
+        },
+        {
+          "source_id": "16.3",
+          "target_id": "16.1",
+          "page_number": 53,
+          "verbatim": "Notwithstanding the foregoing, each Party must comply with its obligations under Section 16.1 and 16.5."
+        },
+        {
+          "source_id": "16.3",
+          "target_id": "16.5",
+          "page_number": 53,
+          "verbatim": "Notwithstanding the foregoing, each Party must comply with its obligations under Section 16.1 and 16.5."
+        }
+      ],
+      "external_gaps": [
+        {
+          "ref": "Appendix 60",
+          "ref_kind": "appendix",
+          "citing_page": 3,
+          "citing_verbatim": "Miscellaneous  58  19.1 Governing Law  58  19.2 Disputes  58  19.3 Arbitration  58  19.4 Assignment  59  19.5 Debarment and Exclusion  59  19.6 Independent Contractor  60  19.7 Unenforceable Provisions and Severability  60  19.8 Waiver  60 "
+        },
+        {
+          "ref": "Exhibit 1.57",
+          "ref_kind": "exhibit",
+          "citing_page": 12,
+          "citing_verbatim": "The term \"Performance Specifications\" shall mean a set of minimum standards and specifications related to FMI's supply and delivery of Products and Services under this Agreement as set forth in the R&D Plans for each Work Stream or Task Ord"
+        },
+        {
+          "ref": "Appendix 3.4.4(a)",
+          "ref_kind": "appendix",
+          "citing_page": 26,
+          "citing_verbatim": "The CDx services will be based on individual CDx R&D Plans for specific Roche assets that will be agreed upon, signed by the Parties and thereby made a part of this Agreement as Appendices 3.4.4(a), 3.4.4(b) and so on."
+        },
+        {
+          "ref": "Appendix 3.4.4(b)",
+          "ref_kind": "appendix",
+          "citing_page": 26,
+          "citing_verbatim": "The CDx services will be based on individual CDx R&D Plans for specific Roche assets that will be agreed upon, signed by the Parties and thereby made a part of this Agreement as Appendices 3.4.4(a), 3.4.4(b) and so on."
+        }
+      ]
+    },
+    {
+      "doc_id": "JOINTCORP_09_19_2014-EX-10.15-FRANCHISE AGREEMENT.txt",
+      "rel_path": "full_contract_txt/JOINTCORP_09_19_2014-EX-10.15-FRANCHISE AGREEMENT.txt",
+      "format": "txt",
+      "pages": 61,
+      "filing_type": "SEC-EX-10",
+      "sha256": "250123d9cb2426399badfbd57756dbf60be73d152c5a510a0ef00541cf623904",
+      "all_overrides_count": 0,
+      "all_gaps_count": 4,
+      "definitions_count": 37,
+      "overrides": [],
+      "external_gaps": [
+        {
+          "ref": "Exhibit 2",
+          "ref_kind": "exhibit",
+          "citing_page": 1,
+          "citing_verbatim": "Reference to Exhibit 2 6         3."
+        },
+        {
+          "ref": "Exhibit 4",
+          "ref_kind": "exhibit",
+          "citing_page": 2,
+          "citing_verbatim": "Reference to Exhibit 4 34   14.3 Transfer by Company 35   14.4 No Transfer Without Approval 35   14.5 Conditions for Approval of Transfer 36   14.6 Right of First Refusal 38   14.7 Death and Disability 39   14.8 Effect of Consent to Transfe"
+        },
+        {
+          "ref": "Schedule 1",
+          "ref_kind": "schedule",
+          "citing_page": 55,
+          "citing_verbatim": "FRANCHISE AGREEMENT EXPIRATION DATE   PROJECTED FRANCHISING OPENING SCHEDULE   1-1 Expiration Date."
+        },
+        {
+          "ref": "Exhibit A",
+          "ref_kind": "exhibit",
+          "citing_page": 57,
+          "citing_verbatim": "Lessee shall have the right to assign all of its right, title and interest in and to the Lease Agreement to Franchisor or its parent, subsidiary, or affiliate, (including another franchisee) at any time during the term of the Lease, includi"
+        }
+      ]
+    },
+    {
+      "doc_id": "CardlyticsInc_20180112_S-1_EX-10.16_11002987_EX-10.16_Maintenance Agreement1.txt",
+      "rel_path": "full_contract_txt/CardlyticsInc_20180112_S-1_EX-10.16_11002987_EX-10.16_Maintenance Agreement1.txt",
+      "format": "txt",
+      "pages": 63,
+      "filing_type": "S-1/F-1/EX-10",
+      "sha256": "34eb96a3a62e11def90f97b12aa6aedc31d5fbdc2532fdf25d8dfa009dcd0369",
+      "all_overrides_count": 0,
+      "all_gaps_count": 2,
+      "definitions_count": 18,
+      "overrides": [],
+      "external_gaps": [
+        {
+          "ref": "Schedule A",
+          "ref_kind": "schedule",
+          "citing_page": 2,
+          "citing_verbatim": "Software License, Customization and Maintenance Agreement  Table of Contents       Page  1.0  DEFINITIONS   1  2.0  LICENSE   4  3.0  RELATIONSHIP MANAGER   6  4.0  TERM   7  5.0  TERMINATION   7  6.0  ORDERING, DELIVERY AND INSTALLATION   "
+        },
+        {
+          "ref": "Schedule B",
+          "ref_kind": "schedule",
+          "citing_page": 20,
+          "citing_verbatim": "15.3 Fees for services, other than Maintenance Services listed in SCHEDULE A, B and D or an Order are subject to the standard of measurement or evaluation applicable to the commercial production and sale of similar Products and services pro"
+        }
+      ]
+    },
+    {
+      "doc_id": "MACROGENICSINC_08_02_2013-EX-10-COLLABORATION AGREEMENT.txt",
+      "rel_path": "full_contract_txt/MACROGENICSINC_08_02_2013-EX-10-COLLABORATION AGREEMENT.txt",
+      "format": "txt",
+      "pages": 60,
+      "filing_type": "SEC-EX-10",
+      "sha256": "d13b7e693935407b2be0db9bea61d5aae5779fbc505abef757c27f07fa1bae7e",
+      "all_overrides_count": 4,
+      "all_gaps_count": 0,
+      "definitions_count": 82,
+      "overrides": [
+        {
+          "source_id": "h_1",
+          "target_id": "Exhibit D",
+          "page_number": 11,
+          "verbatim": "1.76 \"Phase II Clinical Development Plan\" means the plan set forth on Exhibit D, as amended pursuant to Section 4."
+        },
+        {
+          "source_id": "12.3",
+          "target_id": "12",
+          "page_number": 38,
+          "verbatim": "(A) Notwithstanding the terms of this Section 12, either Party shall be permitted to disclose the existence and terms of this Agreement and the conduct of the Collaboration under this Agreement, to the extent required, in the reasonable opi"
+        },
+        {
+          "source_id": "14",
+          "target_id": "12",
+          "page_number": 43,
+          "verbatim": "NOTWITHSTANDING THE FOREGOING, NOTHING IN THIS SECTION 14.7 IS INTENDED TO OR SHALL LIMIT OR RESTRICT THE INDEMNIFICATION RIGHTS OR OBLIGATIONS OF ANY PARTY UNDER ARTICLE 14, OR DAMAGES AVAILABLE FOR A PARTY'S BREACH OF CONFIDENTIALITY OBLI"
+        },
+        {
+          "source_id": "16.6",
+          "target_id": "6.2",
+          "page_number": 51,
+          "verbatim": "(ii) Notwithstanding anything to the contrary, MacroGenics shall continue to provide Green Cross, for up to ***, the Products (including, without limitation, all MGAH22), at the request of Green Cross in accordance with the terms of Section"
+        }
+      ],
+      "external_gaps": []
+    },
+    {
+      "doc_id": "OFGBANCORP_03_28_2007-EX-10.23-OUTSOURCING AGREEMENT.txt",
+      "rel_path": "full_contract_txt/OFGBANCORP_03_28_2007-EX-10.23-OUTSOURCING AGREEMENT.txt",
+      "format": "txt",
+      "pages": 60,
+      "filing_type": "SEC-EX-10",
+      "sha256": "2c0cbfce0cdc073b09800802a58fd0f025e9d1f7014713ecc5dd47f7c62f2c52",
+      "all_overrides_count": 5,
+      "all_gaps_count": 0,
+      "definitions_count": 79,
+      "overrides": [
+        {
+          "source_id": "4.1",
+          "target_id": "4",
+          "page_number": 9,
+          "verbatim": "Notwithstanding the foregoing, Customer authorizes and directs Metavante to commence conversion efforts to meet a scheduled Conversion Date of November 5, 2007 for Customer."
+        },
+        {
+          "source_id": "6",
+          "target_id": "12",
+          "page_number": 16,
+          "verbatim": "THIS PERFORMANCE WARRANTY, AND THE WARRANTIES IN ARTICLE 12 HEREOF, ARE IN LIEU OF, AND METAVANTE DISCLAIMS ANY AND ALL OTHER WARRANTIES, CONDITIONS, OR REPRESENTATIONS (EXPRESS OR IMPLIED, ORAL OR WRITTEN) WITH RESPECT TO THE SERVICES PROV"
+        },
+        {
+          "source_id": "10.2",
+          "target_id": "10",
+          "page_number": 21,
+          "verbatim": "Notwithstanding the foregoing, the indemnitee shall have the right to employ its own separate counsel in any such action, but the fees and expenses of such counsel shall be at the expense of the indemnitee."
+        },
+        {
+          "source_id": "17.2",
+          "target_id": "17",
+          "page_number": 35,
+          "verbatim": "Notwithstanding the foregoing, an event of force majeure shall not excuse Metavante from performing its obligations under the Plan."
+        },
+        {
+          "source_id": "1.4",
+          "target_id": "8",
+          "page_number": 50,
+          "verbatim": "However, a Service Level Credit shall be an exclusive remedy with respect to a Service Level Failure and shall be in lieu of other contractual remedies except as provided for in Section 8 of this Agreement."
+        }
+      ],
+      "external_gaps": []
+    }
+  ],
+  "amendment_chains": [
+    {
+      "chain_id": "FEDERATED_SERVICES",
+      "docs": [
+        {
+          "doc_id": "base.txt",
+          "rel_path": "full_contract_txt/FEDERATEDGOVERNMENTINCOMESECURITIESINC_04_28_2020-EX-99.SERV AGREE-SERVICES AGREEMENT.txt",
+          "role": "base",
+          "pages": 4,
+          "sha256": "2dfbd48812ceef61f37176296cc18ac26865a1fda32fd6f7dd42617d37a81b6d"
+        },
+        {
+          "doc_id": "amend1.txt",
+          "rel_path": "full_contract_txt/FEDERATEDGOVERNMENTINCOMESECURITIESINC_04_28_2020-EX-99.SERV AGREE-SERVICES AGREEMENT_AMENDMENT.txt",
+          "role": "amend",
+          "pages": 2,
+          "sha256": "87cd114c450d1ae9b93fe66dc277a9d5bdc04b6885e5e90b86de20193a1cbd3f"
+        },
+        {
+          "doc_id": "amend2.txt",
+          "rel_path": "full_contract_txt/FEDERATEDGOVERNMENTINCOMESECURITIESINC_04_28_2020-EX-99.SERV AGREE-SERVICES AGREEMENT_SECONDAMENDMENT.txt",
+          "role": "amend",
+          "pages": 2,
+          "sha256": "6947af5e0cc6772b8299809ec4362369562c778568d2e79fce38dae5e398bfcb"
+        }
+      ]
+    },
+    {
+      "chain_id": "NETGEAR_DISTRIBUTOR",
+      "docs": [
+        {
+          "doc_id": "base.txt",
+          "rel_path": "full_contract_txt/NETGEAR,INC_04_21_2003-EX-10.16-DISTRIBUTOR AGREEMENT.txt",
+          "role": "base",
+          "pages": 16,
+          "sha256": "1b4a0744754138176a7a3081a9c89a859248df2013a56f6ef13eeccbc264c9a1"
+        },
+        {
+          "doc_id": "amend1.txt",
+          "rel_path": "full_contract_txt/NETGEAR,INC_04_21_2003-EX-10.16-AMENDMENT TO THE DISTRIBUTOR AGREEMENT BETWEEN INGRAM MICRO AND NETGEAR.txt",
+          "role": "amend",
+          "pages": 3,
+          "sha256": "a26d0a46ae672963f96e729745f458b9684cbee0ac2b723045a6fe227cbd1fd7"
+        },
+        {
+          "doc_id": "amend2.txt",
+          "rel_path": "full_contract_txt/NETGEAR,INC_04_21_2003-EX-10.16- AMENDMENT #2 TO THE DISTRIBUTION AGREEMENT.txt",
+          "role": "amend",
+          "pages": 2,
+          "sha256": "40b9a08eaf9a9a4cb8062d44af4289e0cb7732b2fe464b083505594978f1b776"
+        }
+      ]
+    },
+    {
+      "chain_id": "NEONSYSTEMS_DISTRIBUTOR",
+      "docs": [
+        {
+          "doc_id": "base.txt",
+          "rel_path": "full_contract_txt/NEONSYSTEMSINC_03_01_1999-EX-10.5-DISTRIBUTOR AGREEMENT_New.txt",
+          "role": "base",
+          "pages": 24,
+          "sha256": "acf1fbe6de84c75f0410f1f51cb94315d533cc5c97ffeb364aa99e00fc8b3958"
+        },
+        {
+          "doc_id": "amend1.txt",
+          "rel_path": "full_contract_txt/NEONSYSTEMSINC_03_01_1999-EX-10.5-DISTRIBUTOR AGREEMENT_Amendment.txt",
+          "role": "amend",
+          "pages": 9,
+          "sha256": "9efa34e33b135d9bdc6e0fa949b22953b5a1675efa39c7222cf7d2ddc2251ebf"
+        }
+      ]
+    },
+    {
+      "chain_id": "BIOAMBER_DEVELOPMENT",
+      "docs": [
+        {
+          "doc_id": "base.txt",
+          "rel_path": "full_contract_txt/BIOAMBERINC_04_10_2013-EX-10.34-DEVELOPMENT AGREEMENT (1).txt",
+          "role": "base",
+          "pages": 15,
+          "sha256": "65b642a2a325f2b974d30da010140e775df5226de003f971dfc32ac30b522915"
+        },
+        {
+          "doc_id": "amend1.txt",
+          "rel_path": "full_contract_txt/BIOAMBERINC_04_10_2013-EX-10.34-DEVELOPMENT AGREEMENT - First Amendment.txt",
+          "role": "amend",
+          "pages": 3,
+          "sha256": "59549da8c312d822619526f527abcd108a142d5270a28b0223d69491bbde125e"
+        }
+      ]
+    }
+  ]
+}

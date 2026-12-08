@@ -284,19 +284,29 @@ class DenseReranker(Protocol):
 class OnnxDenseReranker:
     """Lazy optional CPU ONNX reranker adapter (requires fastembed or onnxruntime)."""
 
-    def __init__(self, model_name: str = "BAAI/bge-reranker-base") -> None:
+    def __init__(
+        self,
+        model_name: str = "Xenova/ms-marco-MiniLM-L-6-v2",
+        *,
+        max_chars: int = 512,
+        timeout_ms: float = 2500.0,
+    ) -> None:
         try:
             from fastembed.rerank.cross_encoder import TextCrossEncoder  # type: ignore
         except ImportError as exc:
             raise ImportError(
                 "OnnxDenseReranker requires optional 'fastembed' (and 'onnxruntime')."
             ) from exc
+        self.model_name = model_name
+        self.max_chars = max(64, int(max_chars))
+        self.timeout_ms = float(timeout_ms)
         self._model = TextCrossEncoder(model_name=model_name)
 
     def score(self, query: str, passages: Sequence[str]) -> Sequence[float]:
         if not passages:
             return []
-        return [float(s) for s in self._model.rerank(query, list(passages))]
+        trimmed = [str(p)[: self.max_chars] for p in passages]
+        return [float(s) for s in self._model.rerank(query, trimmed)]
 
 
 def rrf_fuse(
@@ -355,10 +365,11 @@ def rerank_candidates(
     passages = [it[2] for it in top_m]
     dense_scores: Sequence[float] | None = None
     t0 = time.perf_counter()
+    eff_timeout = float(getattr(reranker, "timeout_ms", timeout_ms))
     try:
         got = reranker.score(query_text, passages)
         elapsed_ms = (time.perf_counter() - t0) * 1000.0
-        if len(got) == len(passages) and elapsed_ms <= max(timeout_ms * 4.0, 600.0):
+        if len(got) == len(passages) and elapsed_ms <= max(eff_timeout * 4.0, 600.0):
             dense_scores = [float(x) for x in got]
     except Exception:
         dense_scores = None

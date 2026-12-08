@@ -41,6 +41,33 @@ _INLINE_MON_DATE_RE = re.compile(
 _ALPHA_TOK_RE = re.compile(r"[a-z]{2,}")
 
 
+_SEG_SPLIT_RE = re.compile(r"\n| ; ")
+
+
+def _quote_segments(verb: str) -> list[str]:
+    """Split joined multi-span quotes without dropping short segments or splitting prose ';'."""
+    if "\n" not in verb and " ; " not in verb:
+        return [verb]
+    segs = [p.strip() for p in _SEG_SPLIT_RE.split(verb) if p.strip()]
+    return segs or [verb]
+
+
+_split_all = _quote_segments
+
+
+def _verbatim_locates(verb: str, pages: list, *, ocr_tolerant: bool = True) -> bool:
+    """True when whole quote or every >=12-char segment locates exact."""
+    if grounding.locate(verb, pages, exact=True, ocr_tolerant=ocr_tolerant) is not None:
+        return True
+    segs = _quote_segments(verb)
+    if len(segs) <= 1:
+        return False
+    return all(
+        grounding.locate(s, pages, exact=True, ocr_tolerant=ocr_tolerant) is not None
+        for s in segs
+    )
+
+
 def doc_digest(doc: Document) -> str:
     """Compute canonical SHA-256 digest over ordered page numbers and texts."""
     payload = [[p.number, p.text] for p in doc.pages]
@@ -159,6 +186,10 @@ def export_proof(
             "spans",
             "bbox",
             "bboxes",
+            "crop_bbox",
+            "crop_sha256",
+            "crop_dpi",
+            "verbatim_caption",
             "computed",
             "abstain_kind",
             "conflict",
@@ -211,8 +242,41 @@ def _verify_bboxes(bboxes: Any, page: Page | None) -> bool:
     return True
 
 
-def verify_proof(bundle: dict[str, Any], doc: Document) -> dict[str, Any]:
-    """Independently verify a portable proof bundle offline at $0 (digest, grounding, coverage, invariants)."""
+def _check_visual_crop(fn, rec, pages, pdf_data_or_None):
+    """Validate one vlm-crop field record: metadata, caption grounding, and crop SHA."""
+    errors: list[str] = []
+    grounding_ok = True
+    visual_ok = True
+    pages_by_num = {p.number: p for p in pages}
+    pno = rec.get("page_number")
+    pg_obj = pages_by_num.get(pno) if isinstance(pno, int) else None
+    cbox = rec.get("crop_bbox")
+    csha = str(rec.get("crop_sha256") or "")
+    sha_hex = len(csha) == 64 and all(ch in "0123456789abcdef" for ch in csha.lower())
+    if pg_obj is None or not isinstance(cbox, (list, tuple)) or len(cbox) != 4 or not _verify_bboxes([cbox], pg_obj) or not sha_hex:
+        grounding_ok = False
+        visual_ok = False
+        errors.append(f"{fn}: invalid vlm-crop bbox/page/sha256 metadata")
+    else:
+        cap = rec.get("verbatim_caption") or rec.get("verbatim")
+        if isinstance(cap, str) and cap.strip():
+            if grounding.locate(cap, [pg_obj], exact=True, ocr_tolerant=True) is None:
+                grounding_ok = False
+                visual_ok = False
+                errors.append(f"{fn}: visual caption failed exact offline grounding")
+        if pdf_data_or_None is not None:
+            from ..ingest.images import crop_bytes_sha256
+            actual_sha = crop_bytes_sha256(
+                pdf_data_or_None, pno, cbox, dpi=int(rec.get("crop_dpi") or 150)
+            )
+            if actual_sha != csha:
+                grounding_ok = False
+                visual_ok = False
+                errors.append(f"{fn}: crop_sha256 mismatch (stored={csha[:12]}, actual={actual_sha[:12]})")
+    return grounding_ok, visual_ok, errors
+
+def verify_proof(bundle: dict[str, Any], doc: Document, *, pdf_data: bytes | None = None) -> dict[str, Any]:
+    """Independently verify a portable proof bundle offline at $0 (digest, grounding, coverage, invariants, crop SHAs)."""
     t0 = time.perf_counter()
     errors: list[str] = []
     checks: dict[str, bool] = {}
@@ -269,6 +333,7 @@ def verify_proof(bundle: dict[str, Any], doc: Document) -> dict[str, Any]:
 
     # 3. Independent per-field grounding, page, value-match, bbox, & decision verification
     grounding_ok = True
+    visual_ok: bool | None = None
     decisions_ok = True
     any_needs_review = False
 
@@ -290,7 +355,15 @@ def verify_proof(bundle: dict[str, Any], doc: Document) -> dict[str, Any]:
                 grounding_ok = False
                 errors.append(f"{fn}: decision={dec} requires grounded=True and non-null value")
             val = rec.get("value")
-            if isinstance(val, list):
+            if rec.get("source") == "vlm-crop":
+                visual_ok = True if visual_ok is None else visual_ok
+                _crop_g_ok, _crop_v_ok, _crop_errs = _check_visual_crop(fn, rec, doc.pages, pdf_data)
+                if not _crop_g_ok:
+                    grounding_ok = False
+                if not _crop_v_ok:
+                    visual_ok = False
+                errors.extend(_crop_errs)
+            elif isinstance(val, list):
                 if not val:
                     grounding_ok = False
                     errors.append(f"{fn}: empty table value cannot claim grounded")
@@ -301,18 +374,28 @@ def verify_proof(bundle: dict[str, Any], doc: Document) -> dict[str, Any]:
                     grounding_ok = False
                     errors.append(f"{fn}: missing verbatim for grounded field")
                 else:
-                    span_list = [str(s) for s in spans] if isinstance(spans, list) and spans else [verb]
-                    all_loc = all(
-                        grounding.locate(sp, doc.pages, exact=True, ocr_tolerant=True) is not None
-                        for sp in span_list
-                    )
+                    if isinstance(spans, list) and spans:
+                        span_list = [str(s) for s in spans]
+                        all_loc = all(
+                            grounding.locate(sp, doc.pages, exact=True, ocr_tolerant=True) is not None
+                            for sp in span_list
+                        )
+                        if all_loc and not _verbatim_locates(verb, doc.pages):
+                            all_loc = False
+                    else:
+                        span_list = [verb]
+                        all_loc = _verbatim_locates(verb, doc.pages)
                     if not all_loc:
                         grounding_ok = False
                         errors.append(f"{fn}: verbatim failed exact offline grounding")
                     pno = rec.get("page_number")
                     if pno is not None:
                         pg_obj = pages_by_num.get(pno) if isinstance(pno, int) else None
-                        if pg_obj is None or grounding.locate(span_list[0], [pg_obj], exact=True, ocr_tolerant=True) is None:
+                        if isinstance(spans, list) and spans:
+                            _probes = [str(s) for s in spans]
+                        else:
+                            _probes = _split_all(verb)
+                        if pg_obj is None or not any(grounding.locate(pr, [pg_obj], exact=True, ocr_tolerant=True) is not None for pr in _probes):
                             grounding_ok = False
                             errors.append(f"{fn}: verbatim not found on declared page {pno}")
                     if not rec.get("computed") and not _value_matches_verbatim(val, verb):
@@ -349,11 +432,33 @@ def verify_proof(bundle: dict[str, Any], doc: Document) -> dict[str, Any]:
                     continue
                 ipg = item.get("page_number")
                 target_pgs = [pages_by_num[ipg]] if isinstance(ipg, int) and ipg in pages_by_num else doc.pages
-                if grounding.locate(str(iv), target_pgs, exact=True, ocr_tolerant=True) is None:
+                ispans = item.get("spans")
+                if isinstance(ispans, list) and ispans:
+                    if any(grounding.locate(str(s), doc.pages, exact=True, ocr_tolerant=True) is None for s in ispans):
+                        grounding_ok = False
+                        errors.append(f"{fn}: {list_key} multi-span quote failed offline exact grounding")
+                    elif not _verbatim_locates(str(iv), doc.pages):
+                        grounding_ok = False
+                        errors.append(f"{fn}: {list_key} quote failed offline exact grounding")
+                    elif isinstance(ipg, int) and ipg in pages_by_num:
+                        if not any(grounding.locate(str(s), target_pgs, exact=True, ocr_tolerant=True) is not None for s in ispans):
+                            grounding_ok = False
+                            errors.append(f"{fn}: {list_key} quote failed offline exact grounding")
+                elif isinstance(ipg, int) and ipg in pages_by_num:
+                    _segs = _quote_segments(str(iv))
+                    _probes = _split_all(str(iv))
+                    _page_ok = any(grounding.locate(s, target_pgs, exact=True, ocr_tolerant=True) is not None for s in _probes)
+                    _all_ok = all(grounding.locate(s, doc.pages, exact=True, ocr_tolerant=True) is not None for s in _segs)
+                    if not (_page_ok and _all_ok):
+                        grounding_ok = False
+                        errors.append(f"{fn}: {list_key} quote failed offline exact grounding")
+                elif not _verbatim_locates(str(iv), doc.pages):
                     grounding_ok = False
                     errors.append(f"{fn}: {list_key} quote failed offline exact grounding")
 
     checks["grounding"] = grounding_ok
+    if visual_ok is not None:
+        checks["visual_crops"] = visual_ok
 
     # 4. Replay declarative cross-field invariants offline at $0
     invs = bundle.get("invariants") or ()

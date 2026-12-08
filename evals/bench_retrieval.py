@@ -91,7 +91,7 @@ def _clause_in_context(clause: str, norm_ctx: str, ctx_words: set[str]) -> tuple
     return strict, overlap >= 0.75
 
 
-def run_long_docs() -> None:
+def run_long_docs(*, reranker=None, budget: int = 12000) -> dict:
     from qleric.packs import CONTRACT_FIELDS
     from qleric.retrieval import _targeted_context
     from qleric.span.scoring import score
@@ -147,11 +147,23 @@ def run_long_docs() -> None:
     for b in ("1-20", "20-60", "60+", "80+"):
         stats_by_bucket[b] = {"docs": 0, "clauses": 0, "strict": 0, "tok75": 0, "starved": 0, "chars": 0}
 
+    t_retr_sum = 0.0
     for bucket, r in picked:
         doc = _load_cuad_paged(cuad, r["Filename"], pdf_index=pdf_index)
         if doc is None:
             continue
-        ctx, st = _targeted_context(doc, fields_10, scorer=score, radius=300, snap=True, budget=12000, fair=True)
+        t_r0 = time.perf_counter()
+        ctx, st = _targeted_context(
+            doc,
+            fields_10,
+            scorer=score,
+            radius=300,
+            snap=True,
+            budget=budget,
+            fair=True,
+            reranker=reranker,
+        )
+        t_retr_sum += (time.perf_counter() - t_r0) * 1000.0
         norm_ctx = " ".join(ctx.lower().split())
         ctx_words = set(re.findall(r"[a-z0-9]{4,}", norm_ctx))
         field_stats = st.get("fields", {})
@@ -196,6 +208,11 @@ def run_long_docs() -> None:
             f"{sb['tok75']}/{sb['clauses']} ({sb['tok75']/n_c:.2f}) | "
             f"{sb['starved']:7d} | {sb['chars']/n_d:9.0f} |"
         )
+    total_docs = sum(stats_by_bucket[b]["docs"] for b in ("1-20", "20-60", "60+"))
+    return {
+        "buckets": stats_by_bucket,
+        "mean_retr_ms": t_retr_sum / max(total_docs, 1),
+    }
 
 
 def main() -> None:
@@ -241,7 +258,20 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    if "--long-docs" in sys.argv:
-        run_long_docs()
+    import argparse
+
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--long-docs", action="store_true")
+    ap.add_argument("--dense", action="store_true")
+    ap.add_argument("--dense-model", default="Xenova/ms-marco-MiniLM-L-6-v2")
+    ap.add_argument("--budget", type=int, default=12000)
+    args = ap.parse_args()
+    if args.long_docs:
+        rr = None
+        if args.dense:
+            from qleric.retrieval.hybrid import OnnxDenseReranker
+
+            rr = OnnxDenseReranker(model_name=args.dense_model)
+        run_long_docs(reranker=rr, budget=args.budget)
     else:
         main()
