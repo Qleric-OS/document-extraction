@@ -13,6 +13,20 @@ __all__ = [
     "verify_result",
     "export_proof",
     "verify_proof",
+    "CompiledSchema",
+    "SchemaError",
+    "compile_schema",
+    "load_schema",
+    "query_schema",
+    "build_corpus_graph",
+    "expand_corpus_closure",
+    "reconcile_tables",
+    "reconcile_table_prose",
+    "corpus_digest",
+    "export_corpus_proof",
+    "verify_corpus_proof",
+    "select_visual_crops",
+    "extract_visual_crops",
 ]
 
 
@@ -55,4 +69,19 @@ def __getattr__(name: str):
     if name == "verify_proof":
         from .verify import verify_proof
         return verify_proof
+    if name in ("CompiledSchema", "SchemaError", "compile_schema", "load_schema", "query_schema"):
+        from . import schema as _schema
+        return getattr(_schema, name)
+    if name in ("build_corpus_graph", "expand_corpus_closure"):
+        from . import corpus as _corpus
+        return getattr(_corpus, name)
+    if name in ("reconcile_tables", "reconcile_table_prose"):
+        from .tables import reconcile as _tr
+        return getattr(_tr, name)
+    if name in ("corpus_digest", "export_corpus_proof", "verify_corpus_proof"):
+        from .verify import corpus_proof as _cp
+        return getattr(_cp, name)
+    if name in ("select_visual_crops", "extract_visual_crops"):
+        from . import visual as _vis
+        return getattr(_vis, name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
