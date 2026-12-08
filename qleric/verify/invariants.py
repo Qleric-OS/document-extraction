@@ -224,6 +224,29 @@ def check_invariants(
                     "values": {fn: val},
                     "message": f"bound failed: {fn}={x:.4g} outside [{lo}, {hi}]",
                 })
+        elif op == "in_set" and len(inv) >= 3:
+            fn = str(inv[1])
+            allowed_raw = inv[2]
+            if not isinstance(allowed_raw, (list, tuple)) or not allowed_raw:
+                continue
+            case_sens = bool(inv[3]) if len(inv) >= 4 else False
+            okv, val = _get_grounded(fn)
+            if not okv:
+                continue
+            sv = " ".join(str(val).split())
+            norm_v = sv if case_sens else sv.lower()
+            allowed_norm = {
+                (" ".join(str(a).split()) if case_sens else " ".join(str(a).split()).lower())
+                for a in allowed_raw
+            }
+            if norm_v not in allowed_norm:
+                violations.append({
+                    "rule": _serialize_invariant(inv) or [op, fn, list(allowed_raw)],
+                    "op": op,
+                    "fields": [fn],
+                    "values": {fn: val, "allowed": list(allowed_raw)},
+                    "message": f"set check failed: {fn}={val!r} not in {list(allowed_raw)!r}",
+                })
         elif op == "custom" and len(inv) >= 4 and callable(inv[3]):
             label = str(inv[1])
             fnames = [str(fn) for fn in (inv[2] or ())]
