@@ -448,6 +448,8 @@ def parse_pdf(
     lazy: bool = False,
     ocr_engine: OcrEngine | None = None,
     ocr_max_pages: int | None = None,
+    detect_strikethroughs: bool = False,
+    extract_vectors: bool = False,
 ) -> Document:
     import fitz  # PyMuPDF
 
@@ -566,6 +568,22 @@ def parse_pdf(
             result_doc.__dict__["_lazy_ocr_engine"] = ocr_engine
             result_doc.__dict__["_lazy_materialized"] = materialized
             result_doc.__dict__["_lazy_page_tables"] = page_tables_map
+        if detect_strikethroughs or extract_vectors:
+            try:
+                from .vectors import detect_strikethroughs as _detect_struck
+                from .vectors import extract_vector_regions as _vec_regions
+                if detect_strikethroughs:
+                    try:
+                        result_doc.meta["struck_spans"] = _detect_struck(data, result_doc, fdoc=doc)
+                    except Exception:
+                        result_doc.meta["struck_spans"] = []
+                if extract_vectors:
+                    try:
+                        result_doc.meta["vector_regions"] = _vec_regions(data, result_doc, fdoc=doc)
+                    except Exception:
+                        result_doc.meta["vector_regions"] = []
+            except Exception:
+                pass
         return result_doc
     finally:
         doc.close()

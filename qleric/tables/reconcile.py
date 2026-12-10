@@ -6,13 +6,14 @@ with unit normalization, grounded cell provenance, and fail-closed Decision Gate
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import re
 from typing import Any, Sequence
 
 from .. import grounding
 from ..documents import Document, Page
 from ..normalize.canonical import _extract_numeric
+from .align import align_renamed_rows, extract_fact_tags
 from .hierarchy import _parse_unit_match, tables_to_json
 
 _FN_TRAIL_RE = re.compile(r"(?:\s*(?:\(\s*[1-9a-h*†‡]\d?\s*\)|\[\s*[1-9a-h*†‡]\d?\s*\]|[*†‡¹²³⁴⁵⁶⁷⁸⁹]))+$")
@@ -325,6 +326,9 @@ def reconcile_tables(
     roles: Sequence[str | None] | None = None,
     tol: float = 0.01,
     rel_tol: float = 1e-4,
+    align_renamed: bool = False,
+    semantic_matcher: Any = None,
+    align_threshold: float = 0.55,
 ) -> dict[str, Any]:
     """Reconcile matching row-key + period-column table values across ordered filings at $0."""
     entries = _normalize_doc_inputs(docs, doc_ids, roles)
@@ -334,10 +338,32 @@ def reconcile_tables(
     for idx, (did, doc, rl) in enumerate(entries):
         all_claims.extend(extract_table_claims(doc, did, doc_index=idx, role=rl))
 
+    alias_map: dict[str, str] = {}
+    align_evidence: dict[str, dict[str, Any]] = {}
+    if align_renamed and all_claims:
+        try:
+            tag_by_doc = [extract_fact_tags(doc) for _, doc, _ in entries]
+        except Exception:
+            tag_by_doc = [{} for _ in entries]
+        try:
+            alias_map, align_evidence = align_renamed_rows(
+                all_claims, tol=tol, rel_tol=rel_tol, semantic_matcher=semantic_matcher,
+                threshold=float(align_threshold), doc_ids=ordered_ids, fact_tags_by_doc=tag_by_doc,
+            )
+        except Exception:
+            alias_map, align_evidence = {}, {}
+        if alias_map:
+            rewritten: list[TableCellClaim] = []
+            for c in all_claims:
+                if c.row_key in alias_map:
+                    rewritten.append(replace(c, row_key=alias_map[c.row_key]))
+                else:
+                    rewritten.append(c)
+            all_claims = rewritten
+
     by_pair: dict[tuple[str, str], list[TableCellClaim]] = {}
     for c in all_claims:
         by_pair.setdefault((c.row_key, c.period_key), []).append(c)
-
     items: list[dict[str, Any]] = []
     by_key: dict[tuple[str, str], dict[str, Any]] = {}
     restated_n = unchanged_n = drift_n = mismatch_n = 0
@@ -475,7 +501,16 @@ def reconcile_tables(
     doc_decision = "VERIFIED" if (drift_n == 0 and mismatch_n == 0 and items) else "NEEDS_REVIEW"
     if not items:
         doc_decision = "NEEDS_REVIEW"
-
+    if align_evidence:
+        by_canon: dict[str, list[dict[str, Any]]] = {}
+        for ak, ev in align_evidence.items():
+            by_canon.setdefault(str(ev.get("canonical_row_key") or ""), []).append(ev)
+        for item in items:
+            evs = by_canon.get(str(item.get("row_key") or ""))
+            if evs:
+                evs_sorted = sorted(evs, key=lambda e: str(e.get("alias_row_key") or ""))
+                item["alignment_evidence"] = evs_sorted[0] if len(evs_sorted) == 1 else evs_sorted
+                item["alias_row_keys"] = sorted(str(e.get("alias_row_key") or "") for e in evs_sorted)
     return {
         "decision": doc_decision,
         "doc_ids": ordered_ids,
@@ -485,6 +520,9 @@ def reconcile_tables(
         "unchanged_count": unchanged_n,
         "drift_count": drift_n,
         "baseline_mismatch_count": mismatch_n,
+        "alias_map": dict(alias_map),
+        "alignment_evidence": dict(align_evidence),
+        "aligned_count": len(alias_map),
     }
 
 def _parse_prose_number(entry: dict[str, Any] | None) -> float | None:
@@ -522,6 +560,13 @@ def reconcile_table_prose(
     coverage: str = "fast",
     tol: float = 0.01,
     rel_tol: float = 0.005,
+    heal: bool = False,
+    pdf_data: bytes | None = None,
+    pdf_data_by_doc: dict[str, bytes] | None = None,
+    heal_fn=None,
+    heal_model: str | None = None,
+    max_heal_rounds: int = 2,
+    max_heal_crops: int = 6,
 ) -> dict[str, Any]:
     """Verify restated tables against narrative footnote prose & table sum invariants at $0."""
     entries = _normalize_doc_inputs(docs, doc_ids, roles)
@@ -662,10 +707,26 @@ def reconcile_table_prose(
         if (tbl_res["decision"] == "VERIFIED" and not violations)
         else "NEEDS_REVIEW"
     )
-    return {
+    out = {
         "decision": overall,
         "tables": tbl_res,
         "prose": prose_map,
         "checks": checks,
         "violations": violations,
     }
+    if heal and violations:
+        try:
+            from ..heal import heal_table_prose_result as _heal_tp
+            pdf_map: dict[str, bytes] = dict(pdf_data_by_doc or {})
+            if pdf_data is not None and not pdf_map and len(entries) == 1:
+                pdf_map[entries[0][0]] = pdf_data
+            docs_by_id = {did: d for did, d, _ in entries}
+            _heal_tp(out, docs_by_id, rules, pdf_data_by_doc=pdf_map,
+                     heal_fn=heal_fn, model=heal_model,
+                     max_heal_rounds=max_heal_rounds, max_heal_crops=max_heal_crops,
+                     tol_default=tol, rel_tol=rel_tol)
+        except Exception:
+            pass
+    if "repair_trace" not in out:
+        out["repair_trace"] = []
+    return out

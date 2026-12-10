@@ -105,6 +105,16 @@ def eval_hrdoc_reading_order() -> tuple[float, float, int, float]:
         return 1.0, 1.0, 0, 0.0
 
     pdfs = sorted(f for f in os.listdir(pdfs_dir) if f.endswith(".pdf"))
+    manifest_path = Path(__file__).resolve().parent / "hrdoc50.txt"
+    if manifest_path.exists():
+        pinned = {
+            f"{ln.strip()}.pdf"
+            for ln in manifest_path.read_text().splitlines()
+            if ln.strip() and not ln.strip().startswith("#")
+        }
+        filtered = [f for f in pdfs if f in pinned]
+        if filtered:
+            pdfs = filtered
     conc_xy = conc_raw = tot_pairs = 0
     pages_eval = 0
     t_ord = 0.0

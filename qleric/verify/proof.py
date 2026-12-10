@@ -10,6 +10,8 @@ import time
 from typing import Any, Sequence
 
 from .. import grounding
+from ..algebra import _values_match as _algebra_values_match
+from ..algebra import replay_derivation as _replay_derivation
 from ..documents import Document, Page
 from ..normalize.canonical import _canon_scalar, _clause_figures, _parse_comparable
 from .gate import (
@@ -199,6 +201,14 @@ def export_proof(
             "override_edges",
             "alternatives",
             "invariant_violations",
+            "healed",
+            "heal_literal",
+            "before_value",
+            "derived",
+            "derivation",
+            "depends_on",
+            "unit",
+            "currency",
         ):
             if rec.get(opt_k) not in (None, [], False, {}):
                 entry[opt_k] = _json_safe(rec[opt_k])
@@ -216,6 +226,9 @@ def export_proof(
         "invariant_violations": _json_safe(meta.get("invariant_violations") or []),
         "cost": _json_safe(meta.get("cost")),
         "fields": fields_out,
+        "repair_trace": _json_safe(meta.get("repair_trace") or work.get("repair_trace") or []),
+        "healed": bool(meta.get("healed") or work.get("healed") or False),
+        "chart_tables": _json_safe(meta.get("chart_tables") or work.get("chart_tables") or []),
     }
 
 
@@ -349,6 +362,34 @@ def verify_proof(bundle: dict[str, Any], doc: Document, *, pdf_data: bytes | Non
         if dec == NEEDS_REVIEW:
             any_needs_review = True
 
+        deriv = rec.get("derivation")
+        if deriv is not None or rec.get("derived"):
+            if not isinstance(deriv, dict):
+                grounding_ok = False
+                errors.append(f"{fn}: derived field missing derivation")
+                continue
+            if deriv.get("error"):
+                if rec.get("grounded") or dec in (VERIFIED, VERIFIED_FAST, ABSTAIN_CERTIFIED):
+                    grounding_ok = False
+                    decisions_ok = False
+                    errors.append(f"{fn}: failed derivation claims grounded/verified")
+                continue
+            if rec.get("grounded") and rec.get("value") is None:
+                grounding_ok = False
+                errors.append(f"{fn}: derived field claims grounded with null value")
+            if dec in (VERIFIED, VERIFIED_FAST) and (not rec.get("grounded") or rec.get("value") is None):
+                grounding_ok = False
+                decisions_ok = False
+                errors.append(f"{fn}: derived field claims {dec} without grounded value")
+            if dec == ABSTAIN_CERTIFIED:
+                decisions_ok = False
+                errors.append(f"{fn}: derived field cannot emit ABSTAIN_CERTIFIED")
+            if dec == VERIFIED:
+                if not cov_complete or rec.get("conflict") or rec.get("invariant_violations"):
+                    decisions_ok = False
+                    errors.append(f"{fn}: false VERIFIED certificate (cov_complete={cov_complete})")
+            continue
+
         claimed_grounded = bool(rec.get("grounded")) or dec in (VERIFIED, VERIFIED_FAST)
         if claimed_grounded:
             if not rec.get("grounded") or rec.get("value") is None:
@@ -460,6 +501,99 @@ def verify_proof(bundle: dict[str, Any], doc: Document, *, pdf_data: bytes | Non
     if visual_ok is not None:
         checks["visual_crops"] = visual_ok
 
+    # 3a. Chart-to-table crop-SHA replay (Leg 28): caption grounding + re-crop digest.
+    charts = bundle.get("chart_tables") or []
+    if charts:
+        chart_ok: bool | None = True
+        pages_by_num_c = {p.number: p for p in doc.pages}
+        for idx, entry in enumerate(charts):
+            tag = f"chart_tables[{idx}]"
+            if not isinstance(entry, dict):
+                grounding_ok = False
+                chart_ok = False
+                errors.append(f"{tag}: invalid entry")
+                continue
+            pno = entry.get("page_number")
+            cbox = entry.get("crop_bbox")
+            c_chart = str(entry.get("chart_crop_sha256") or "")
+            c_crop = str(entry.get("crop_sha256") or "")
+            if c_chart and c_crop and c_chart.lower() != c_crop.lower():
+                grounding_ok = False
+                chart_ok = False
+                errors.append(f"{tag}: chart_crop_sha256 != crop_sha256 (dual-key mismatch)")
+                continue
+            csha = c_chart or c_crop
+            sha_hex = len(csha) == 64 and all(ch in "0123456789abcdef" for ch in csha.lower())
+            pg_obj = pages_by_num_c.get(pno) if isinstance(pno, int) else None
+            if pg_obj is None or not isinstance(cbox, (list, tuple)) or len(cbox) != 4 or not sha_hex:
+                grounding_ok = False
+                chart_ok = False
+                errors.append(f"{tag}: invalid chart crop bbox/page/sha256 metadata")
+                continue
+            if not _verify_bboxes([cbox], pg_obj):
+                grounding_ok = False
+                chart_ok = False
+                errors.append(f"{tag}: invalid chart crop bbox coordinates")
+                continue
+            headers = entry.get("headers")
+            rows = entry.get("rows")
+            if not isinstance(headers, list) or not headers or not isinstance(rows, list) or not rows:
+                grounding_ok = False
+                chart_ok = False
+                errors.append(f"{tag}: missing chart headers/rows")
+                continue
+            cap = entry.get("verbatim_caption") or entry.get("caption")
+            if isinstance(cap, str) and cap.strip():
+                if grounding.locate(cap, [pg_obj], exact=True, ocr_tolerant=True) is None:
+                    grounding_ok = False
+                    chart_ok = False
+                    errors.append(f"{tag}: chart caption failed exact offline grounding")
+            if pdf_data is not None:
+                try:
+                    from ..ingest.images import crop_bytes_sha256 as _csha
+                    actual = _csha(pdf_data, pno, cbox, dpi=int(entry.get("crop_dpi") or 150))
+                except Exception:
+                    actual = ""
+                if actual != csha:
+                    grounding_ok = False
+                    chart_ok = False
+                    errors.append(f"{tag}: chart_crop_sha256 mismatch")
+        checks["grounding"] = grounding_ok
+        checks["chart_tables"] = bool(chart_ok)
+        if visual_ok is None and chart_ok is not None:
+            checks["visual_crops"] = bool(chart_ok)
+        elif visual_ok is not None and chart_ok is False:
+            checks["visual_crops"] = False
+    trace = bundle.get("repair_trace") or []
+    if trace:
+        try:
+            from ..heal import verify_repair_trace as _vrt
+            trace_ok, trace_errs = _vrt(trace, bundle["fields"], doc, pdf_data=pdf_data)
+        except Exception as e:
+            trace_ok, trace_errs = False, [f"repair_trace replay failed ({e})"]
+        checks["repair_trace"] = bool(trace_ok)
+        errors.extend(trace_errs)
+        has_repaired = any(isinstance(e, dict) and e.get("status") == "repaired" for e in trace)
+        repaired_rules = {
+            json.dumps(e.get("rule"), sort_keys=True)
+            for e in trace if isinstance(e, dict) and e.get("status") == "repaired"
+        }
+        has_confirmed = any(
+            isinstance(e, dict) and e.get("status") == "confirmed_source_error"
+            and json.dumps(e.get("rule"), sort_keys=True) not in repaired_rules
+            for e in trace
+        )
+        if has_confirmed and bundle.get("decision") != NEEDS_REVIEW:
+            checks["repair_trace"] = False
+            errors.append("repair_trace confirms source error yet bundle decision is not NEEDS_REVIEW")
+        if has_repaired and not bundle.get("healed"):
+            checks["repair_trace"] = False
+            errors.append("repair_trace claims repaired yet bundle healed flag is false")
+    else:
+        if bundle.get("healed"):
+            checks["repair_trace"] = False
+            errors.append("bundle healed flag without repair_trace evidence")
+
     # 4. Replay declarative cross-field invariants offline at $0
     invs = bundle.get("invariants") or ()
     replayed_viols = check_invariants(bundle["fields"], invs) if invs else []
@@ -474,6 +608,40 @@ def verify_proof(bundle: dict[str, Any], doc: Document, *, pdf_data: bytes | Non
                     inv_ok = False
                     errors.append(f"{fn}: invariant violation requires NEEDS_REVIEW")
     checks["invariants"] = inv_ok
+    if trace and any(isinstance(e, dict) and e.get("status") == "repaired" for e in trace):
+        if replayed_viols:
+            checks["repair_trace"] = False
+            errors.append("repair_trace claims repaired yet invariants still fail on replay")
+
+    # 4b. Replay derived formula ASTs from leaf grounded values at $0
+    deriv_ok = True
+    for fn, rec in bundle["fields"].items():
+        if not isinstance(rec, dict):
+            continue
+        deriv = rec.get("derivation")
+        if deriv is None:
+            continue
+        if not isinstance(deriv, dict) or deriv.get("error"):
+            continue
+        rep = _replay_derivation(deriv, bundle["fields"], require_leaf=True)
+        if not rep.get("ok"):
+            deriv_ok = False
+            errors.append(f"{fn}: derivation replay failed: {rep.get('error')}")
+        elif not _algebra_values_match(rec.get("value"), deriv.get("value"),
+                                       deriv.get("kind"), deriv.get("tolerance")):
+            deriv_ok = False
+            errors.append(f"{fn}: field value {rec.get('value')!r} diverges from derivation value")
+        else:
+            if rec.get("currency") != rep.get("currency") and (rec.get("currency") is not None or rep.get("currency") is not None):
+                deriv_ok = False
+                errors.append(f"{fn}: field currency {rec.get('currency')!r} diverges from derivation {rep.get('currency')!r}")
+            if rec.get("unit") is not None:
+                ru, du = str(rec.get("unit")), str(rep.get("unit") or "")
+                same_u = (ru.upper() == du.upper()) if rep.get("kind") == "money" else (ru == du)
+                if not same_u:
+                    deriv_ok = False
+                    errors.append(f"{fn}: field unit {ru!r} diverges from derivation {du!r}")
+    checks["derivations"] = deriv_ok
 
     # 5. Document-level decision consistency
     doc_dec = bundle.get("decision")

@@ -94,7 +94,7 @@ class TestLeg19SchemaCompiler(unittest.TestCase):
 
         bad_cases = [
             ("unknown_top", {**base, "extra_top": 123}),
-            ("bad_ver", {**base, "schema_version": "2.0"}),
+            ("bad_ver", {**base, "schema_version": "9.9"}),
             ("bad_domain", {**base, "domain_id": "bad domain with spaces!"}),
             ("empty_fields", {**base, "fields": []}),
             ("dup_field", {**base, "fields": [base["fields"][0], base["fields"][0]]}),

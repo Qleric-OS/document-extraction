@@ -29,6 +29,10 @@ MECH_FILES = [
     ROOT / "qleric" / "coverage.py",
     ROOT / "qleric" / "schema.py",
     ROOT / "qleric" / "visual.py",
+    ROOT / "qleric" / "heal.py",
+    ROOT / "qleric" / "algebra.py",
+    ROOT / "qleric" / "temporal.py",
+    ROOT / "qleric" / "struck.py",
     *[
         f
         for d in MECH_SUBPKGS

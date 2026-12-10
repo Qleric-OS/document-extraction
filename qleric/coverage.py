@@ -224,7 +224,26 @@ def build_initial_ledger(
             if isinstance(pl, dict) and not pl.get("icon", False) and (pl.get("width") or 0) >= 200 and (pl.get("height") or 0) >= 150:
                 visual_pages.add(idx)
                 break
-
+    # Pure-vector visual regions (Leg 28): sparse/short pages with any vector
+    # cluster, plus chart clusters anywhere (quantitative ink outside text).
+    vec_regions = meta.get("vector_regions") or meta.get("vectors") or ()
+    if isinstance(vec_regions, dict):
+        vec_regions = vec_regions.get("regions") or ()
+    if isinstance(vec_regions, (list, tuple)):
+        for reg in vec_regions:
+            if not isinstance(reg, dict):
+                continue
+            try:
+                pno = int(reg.get("page_number") or 0)
+            except Exception:
+                continue
+            if pno in low_q or pno not in pages_by_num:
+                continue
+            pg = pages_by_num[pno]
+            kind = str(reg.get("kind") or "vector").lower()
+            short = bool(pg.sparse or len((pg.text or "").strip()) < 30)
+            if short or kind == "chart":
+                visual_pages.add(pno)
     page_states: dict[int, str] = {}
     for p in doc.pages:
         if p.number in low_q:
@@ -329,6 +348,218 @@ def _match_block_node(blk_text: str, page_nodes: list[SectionNode]) -> str | Non
         if b and len(b) >= 12 and b in low:
             return n.id
     return page_nodes[0].id
+
+
+def _page_block_index(
+    doc: Document,
+    clean: Callable[[str], str],
+    *,
+    skip_pages: set[int] | None = None,
+) -> dict[int, list[str]]:
+    skip = skip_pages or set()
+    out: dict[int, list[str]] = {}
+    for p in doc.pages:
+        if p.sparse or p.number in skip:
+            continue
+        try:
+            blks = _split_page_blocks(p, clean)
+        except Exception:
+            blks = []
+        if blks:
+            out[p.number] = blks
+    return out
+
+
+def expand_paragraph_window(
+    doc: Document,
+    flagged: Sequence[MapBlock],
+    *,
+    clean: Callable[[str], str] = lambda s: s,
+    radius: int = 1,
+    max_extra_chars: int = 2000,
+    skip_pages: set[int] | None = None,
+    page_block_index: dict[int, list[str]] | None = None,
+    seen_prefixes: set[str] | None = None,
+) -> list[str]:
+    """Soft neighbor expansion around flagged blocks (exact page substrings only).
+
+    Pulls up to ``radius`` adjacent blocks per flagged block from the same
+    page so multi-clause sections stay whole in Reduce. Returns display
+    strings only; grounding still checks verbatims exactly, so no new
+    strings can slip into quotes.
+    """
+    if radius <= 0 or max_extra_chars <= 0 or not flagged:
+        return []
+    try:
+        index = page_block_index if page_block_index is not None else _page_block_index(doc, clean, skip_pages=skip_pages)
+    except Exception:
+        return []
+    seen = set(seen_prefixes or ())
+    for b in flagged:
+        try:
+            seen.add(_norm_ws(b.text).lower()[:160])
+        except Exception:
+            continue
+    # Normalized lookup per page for robust index match.
+    norm_index: dict[int, list[str]] = {}
+    for pno, blks in index.items():
+        norm_index[pno] = [_norm_ws(t).lower() for t in blks]
+    out: list[str] = []
+    used = 0
+    for b in flagged:
+        try:
+            pno = int(b.page_number)
+        except (TypeError, ValueError):
+            continue
+        blks = index.get(pno)
+        norms = norm_index.get(pno)
+        if not blks or not norms:
+            continue
+        key = _norm_ws(b.text).lower()
+        idx = -1
+        for i, n in enumerate(norms):
+            if n == key or (key and (n.startswith(key[:120]) or key.startswith(n[:120])) and abs(len(n) - len(key)) < 40):
+                idx = i
+                break
+        if idx < 0:
+            continue
+        for j in range(max(0, idx - radius), min(len(blks), idx + radius + 1)):
+            if j == idx:
+                continue
+            cand = blks[j]
+            ck = _norm_ws(cand).lower()[:160]
+            if not ck or ck in seen:
+                continue
+            disp = f"[Page {pno}] {cand}"
+            if used + len(disp) > max_extra_chars:
+                continue
+            seen.add(ck)
+            out.append(disp)
+            used += len(disp)
+            if used >= max_extra_chars:
+                return out
+    return out
+
+
+paragraph_boundary_expansion = expand_paragraph_window
+expand_block_window = expand_paragraph_window
+
+
+def pull_cross_definition_context(
+    graph: DocumentGraph,
+    seed_nids: Sequence[str],
+    seed_texts: Sequence[str] = (),
+    *,
+    already_ctx: str = "",
+    query_terms: Sequence[str] = (),
+    max_chars: int = 3500,
+    max_def_chars: int | None = None,
+    seen_node_ids: set[str] | None = None,
+    clean: Callable[[str], str] = lambda s: s,
+    corpus_graph: Any = None,
+    doc_id: str | None = None,
+    extra_turns: int = 1,
+    max_depth: int = 2,
+) -> dict[str, Any]:
+    """Multi-turn definition closure over local plus peer graphs.
+
+    First turn pulls depth-bounded overrides, cross-refs, and defined
+    terms (term chains unrolled to def_depth); each extra turn re-seeds
+    from newly pulled node ids plus their texts so chains cited only
+    inside pulled entries keep resolving. All turns share one char
+    budget and one seen set, so output stays bounded and exact.
+    """
+    seen: set[str] = set(seen_node_ids or ())
+    first_budget = max_chars
+    if extra_turns > 0 and max_chars > 1200:
+        first_budget = max(800, int(max_chars * 0.65))
+    try:
+        merged = expand_dependency_closure(
+            graph, list(seed_nids), seed_texts=list(seed_texts), seen_node_ids=set(seen),
+            clean=clean, max_chars=first_budget, max_def_chars=max_def_chars,
+            already_norm_ctx=already_ctx, query_terms=list(query_terms),
+            max_depth=max_depth, corpus_graph=corpus_graph, doc_id=doc_id,
+            def_depth=5,
+        )
+    except TypeError:
+        merged = expand_dependency_closure(
+            graph, list(seed_nids), seed_texts=list(seed_texts), seen_node_ids=set(seen),
+            clean=clean, max_chars=first_budget, max_def_chars=max_def_chars,
+            already_norm_ctx=already_ctx, query_terms=list(query_terms), max_depth=max_depth,
+            def_depth=5,
+        )
+    if not isinstance(merged, dict):
+        return {"entries": [], "hops": [], "overrides": [], "definitions": [], "turns": 1}
+    entries = list(merged.get("entries") or [])
+    hops = list(merged.get("hops") or [])
+    overrides = list(merged.get("overrides") or [])
+    defs = list(merged.get("definitions") or [])
+    used = sum(len(str(t)) for _, _, t in entries if isinstance(t, str))
+    low_ctx = (already_ctx + "\n" + "\n".join(str(t) for _, _, t in entries)).lower()
+    for nid in [str(n) for _, n, _ in entries if n]:
+        seen.add(nid.strip().lower())
+    for nid in [str(n) for n in (seed_nids or []) if n]:
+        seen.add(str(nid).strip().lower())
+    turns = 1
+    for _ in range(max(0, int(extra_turns or 0))):
+        remaining = max_chars - used
+        if remaining < 400:
+            break
+        new_seeds = [str(n) for _, n, _ in entries if n]
+        if not new_seeds:
+            break
+        # Re-seed from pulled entry texts: chained terms are cited inside
+        # pulled definitions, not in the original seed texts.
+        turn_seed_texts = list(seed_texts) + [str(t) for _, _, t in entries if t]
+        try:
+            nxt = expand_dependency_closure(
+                graph, new_seeds, seed_texts=turn_seed_texts, seen_node_ids=set(seen),
+                clean=clean, max_chars=min(remaining, 1500),
+                max_def_chars=min(1200, remaining) if max_def_chars is None else min(max_def_chars, remaining),
+                already_norm_ctx=low_ctx, query_terms=list(query_terms),
+                max_depth=max_depth, corpus_graph=corpus_graph, doc_id=doc_id,
+                def_depth=5,
+            )
+        except TypeError:
+            nxt = expand_dependency_closure(
+                graph, new_seeds, seed_texts=turn_seed_texts, seen_node_ids=set(seen),
+                clean=clean, max_chars=min(remaining, 1500),
+                max_def_chars=min(1200, remaining) if max_def_chars is None else min(max_def_chars, remaining),
+                already_norm_ctx=low_ctx, query_terms=list(query_terms), max_depth=max_depth,
+                def_depth=5,
+            )
+        if not isinstance(nxt, dict):
+            break
+        added = 0
+        for kind, nid, txt in (nxt.get("entries") or []):
+            s_txt = str(txt or "")
+            if not s_txt or s_txt[:80].lower() in low_ctx:
+                continue
+            entries.append((kind, nid, s_txt))
+            low_ctx += "\n" + s_txt.lower()
+            used += len(s_txt)
+            added += 1
+            if nid:
+                seen.add(str(nid).strip().lower())
+        for h in (nxt.get("hops") or []):
+            if h not in hops:
+                hops.append(h)
+        for o in (nxt.get("overrides") or []):
+            if o not in overrides:
+                overrides.append(o)
+        for d in (nxt.get("definitions") or []):
+            if d not in defs:
+                defs.append(d)
+        turns += 1
+        if added == 0:
+            break
+    out = dict(merged)
+    out["entries"] = entries
+    out["hops"] = hops
+    out["overrides"] = overrides
+    out["definitions"] = defs
+    out["turns"] = turns
+    return out
 
 
 def build_overlapping_chunks(
@@ -545,6 +776,11 @@ def run_full_coverage_pass(
     compact: bool = False,
     reconcile: bool = False,
     graph: DocumentGraph | None = None,
+    corpus_graph: Any = None,
+    doc_id: str | None = None,
+    max_reduce_turns: int = 2,
+    paragraph_radius: int = 1,
+    paragraph_extra_chars: int = 2000,
 ) -> None:
     """Execute exhaustive Map-Filter -> DAG Closure -> Reduce -> Surgical Escalation."""
     if not llm_fields:
@@ -648,11 +884,18 @@ def run_full_coverage_pass(
         # Phase B: Build DAG-expanded Reduce windows for every field with Map hits
         active_fields: list[dict] = []
         ctx_by_field: dict[str, list[str]] = {}
+        seeds_by_field: dict[str, tuple[list[str], list[str], set[str]]] = {}
+        closure_by_field: dict[str, dict[str, Any]] = {}
+        flagged_sorted: dict[str, list[MapBlock]] = {}
         all_keys = [
             str(k)
             for f in llm_fields
             for k in (f.get("retrieve") or f.get("anchors") or _re.findall(r"[A-Za-z]{4,}", f.get("hint", "")))
         ]
+        try:
+            pg_index = _page_block_index(doc, clean, skip_pages=skip_set)
+        except Exception:
+            pg_index = {}
         for f in llm_fields:
             fn = f["name"]
             blks = flagged_by_field.get(fn) or []
@@ -660,7 +903,6 @@ def run_full_coverage_pass(
                 continue
             blks.sort(key=lambda b: (b.page_number, int(b.block_id[1:])))
             ledger.field_candidate_pages[fn] = sorted({b.page_number for b in blks})
-
             blocks_out: list[str] = []
             tot_chars = 0
             per_field_cap = 11000 if len(llm_fields) == 1 else 6500
@@ -677,23 +919,38 @@ def run_full_coverage_pass(
                 if b.node_id:
                     seed_nids.append(b.node_id)
                     seen_nids.add(b.node_id.strip().lower())
-
+            try:
+                seen_pre = {_norm_ws(t).lower()[:160] for t in blocks_out}
+                neighbors = expand_paragraph_window(
+                    doc, blks, clean=clean, radius=int(paragraph_radius or 0),
+                    max_extra_chars=min(max(0, int(paragraph_extra_chars or 0)), 2500),
+                    skip_pages=skip_set, page_block_index=pg_index, seen_prefixes=seen_pre,
+                )
+            except Exception:
+                neighbors = []
+            neighbor_budget = min(max(0, int(paragraph_extra_chars or 0)), 2500)
+            for nb in neighbors:
+                if tot_chars + len(nb) > per_field_cap + neighbor_budget:
+                    break
+                blocks_out.append(nb)
+                tot_chars += len(nb)
             hop_cap = min(3500, max(1200, 14000 - tot_chars))
-            closure = expand_dependency_closure(
-                graph,
-                seed_nids,
-                seed_texts=seed_texts,
-                seen_node_ids=seen_nids,
-                clean=lambda s: s,
-                max_chars=hop_cap,
-                max_def_chars=min(2000, hop_cap),
-                already_norm_ctx="\n".join(blocks_out),
-                query_terms=all_keys,
-                max_depth=2,
-            )
-            for _, _, h_txt in closure["entries"]:
+            try:
+                closure = pull_cross_definition_context(
+                    graph, seed_nids, seed_texts, already_ctx="\n".join(blocks_out),
+                    query_terms=all_keys, max_chars=hop_cap, max_def_chars=min(2000, hop_cap),
+                    seen_node_ids=set(seen_nids), clean=lambda s: s,
+                    corpus_graph=corpus_graph, doc_id=doc_id,
+                    extra_turns=1 if int(max_reduce_turns or 1) >= 2 else 0, max_depth=2,
+                )
+            except Exception:
+                closure = {"entries": [], "hops": [], "overrides": [], "definitions": []}
+            for _, _, h_txt in (closure.get("entries") or []):
                 blocks_out.append(h_txt)
             ctx_by_field[fn] = blocks_out
+            seeds_by_field[fn] = (list(seed_nids), list(seed_texts), set(seen_nids))
+            closure_by_field[fn] = closure if isinstance(closure, dict) else {"entries": []}
+            flagged_sorted[fn] = list(blks)
             active_fields.append(f)
 
         # Group active fields into <= 14k Reduce batches so zero fields crowd out
@@ -742,6 +999,79 @@ def run_full_coverage_pass(
                     ))
                 for fut in pending:
                     fut.result()
+        if int(max_reduce_turns or 1) >= 2 and not ledger.budget_exceeded:
+            miss = [f for f in active_fields if not (results.get(f["name"], {}) or {}).get("grounded")]
+            retry_lock = threading.Lock()
+
+            def _retry_field(f: dict) -> None:
+                fn = f["name"]
+                base_ctx = list(ctx_by_field.get(fn, ()))
+                if not base_ctx:
+                    return
+                seed_nids, seed_texts, seen_nids = seeds_by_field.get(fn, ([], [], set()))
+                first_closure = closure_by_field.get(fn, {}) or {}
+                new_seeds = [str(n) for _, n, _ in (first_closure.get("entries") or []) if n]
+                retry_seeds = list(dict.fromkeys([*seed_nids, *new_seeds]))
+                try:
+                    seen_all = set(seen_nids or ()) | {s.strip().lower() for s in retry_seeds}
+                    extra_closure = pull_cross_definition_context(
+                        graph, retry_seeds, seed_texts, already_ctx="\n".join(base_ctx),
+                        query_terms=all_keys, max_chars=1500, max_def_chars=1200,
+                        seen_node_ids=seen_all, clean=lambda s: s,
+                        corpus_graph=corpus_graph, doc_id=doc_id,
+                        extra_turns=0, max_depth=3,
+                    )
+                except Exception:
+                    extra_closure = {"entries": []}
+                expanded = list(base_ctx)
+                seen_exp = {_norm_ws(t).lower()[:160] for t in expanded}
+                for _, _, h_txt in (extra_closure.get("entries") or []):
+                    ck = _norm_ws(h_txt).lower()[:160]
+                    if ck and ck not in seen_exp and sum(len(x) for x in expanded) + len(h_txt) <= 16000:
+                        seen_exp.add(ck)
+                        expanded.append(h_txt)
+                try:
+                    outer = expand_paragraph_window(
+                        doc, flagged_sorted.get(fn, ()), clean=clean,
+                        radius=int(paragraph_radius or 0) + 1, max_extra_chars=1200,
+                        skip_pages=skip_set, page_block_index=pg_index, seen_prefixes=seen_exp,
+                    )
+                except Exception:
+                    outer = []
+                for nb in outer:
+                    if sum(len(x) for x in expanded) + len(nb) > 16000:
+                        break
+                    expanded.append(nb)
+                if len(expanded) <= len(base_ctx):
+                    return
+                ctx_by_field[fn] = expanded
+                try:
+                    _reduce_field_group(
+                        doc, [f], ctx_by_field, results, ledger, chat_fn=chat_fn,
+                        ground_fn=ground_fn, field_line_fn=field_line_fn,
+                        system_prompt=system_prompt, schema_hint_fn=schema_hint_fn,
+                        system_compact=system_compact,
+                        schema_hint_compact_fn=schema_hint_compact_fn, compact=compact,
+                        tracker=tracker, max_cost_usd=max_cost_usd, reduce_lock=retry_lock,
+                        reconcile=reconcile,
+                    )
+                except Exception:
+                    pass
+
+            # Each retry touches only its own field key; shared results/ledger
+            # writes already serialize on retry_lock inside _reduce_field_group.
+            retry = [f for f in miss if ctx_by_field.get(f["name"])]
+            if retry:
+                with ThreadPoolExecutor(max_workers=min(4, len(retry))) as pool:
+                    pending = []
+                    for f in retry:
+                        if max_cost_usd is not None and tracker.cost_usd >= max_cost_usd:
+                            with retry_lock:
+                                ledger.budget_exceeded = True
+                            break
+                        pending.append(pool.submit(contextvars.copy_context().run, _retry_field, f))
+                    for fut in pending:
+                        fut.result()
 
         # Phase C: Surgical big-tier escalation ONLY for evidence-backed uncertain/ungrounded claims
         if big_model and not ledger.budget_exceeded:

@@ -110,6 +110,7 @@ def expand_corpus_closure(
     already_norm_ctx: str = "",
     query_terms: Sequence[str] = (),
     max_depth: int = 2,
+    def_depth: int = 5,
 ) -> dict[str, Any]:
     """Expand cycle-safe cross-document dependency closure over overrides and resolved attachments."""
     if doc_id not in corpus.docs:
@@ -132,6 +133,7 @@ def expand_corpus_closure(
         already_norm_ctx=already_norm_ctx,
         query_terms=query_terms,
         max_depth=max_depth,
+        def_depth=def_depth,
     )
 
     intra_entries = list(intra["entries"])
@@ -323,6 +325,69 @@ def expand_corpus_closure(
         if hit_by_node or hit_by_ref:
             _pull_edge(edge, 1)
 
+    # 3. Cross-instrument recursive defined-term unrolling (depth-bounded, cycle-safe).
+    # Merges defined terms across every room instrument so chains spanning peer
+    # attachments (A -> B -> Schedule C -> D) unroll up to def_depth hops.
+    cross_defs: list[str] = []
+    if def_depth > 0 and (max_chars - used_chars) >= 60:
+        merged_defs: dict[str, tuple[str, Any]] = {}
+        for cand_id in corpus.ordered_doc_ids:
+            cand_graph = corpus.docs[cand_id].graph
+            for tnorm, dt in (cand_graph.definitions or {}).items():
+                if tnorm not in merged_defs:
+                    merged_defs[tnorm] = (cand_id, dt)
+        # Prefer the target instrument's own wording when a term repeats.
+        for tnorm, dt in (cdoc.graph.definitions or {}).items():
+            merged_defs[tnorm] = (doc_id, dt)
+        visited_defs = {str(t).lower() for t in intra["definitions"]}
+        frontier_texts = [
+            *seed_texts,
+            *(e[2] for e in intra_entries),
+            *(item["text"] for item in cross_doc_entries),
+        ]
+        for _level in range(max(1, int(def_depth))):
+            if (max_chars - used_chars) < 60 or not frontier_texts:
+                break
+            blob = "\n".join(frontier_texts)
+            if len(blob) > 12000:
+                blob = blob[:12000]
+            pending = [
+                (tnorm, src_id, dt)
+                for tnorm, (src_id, dt) in merged_defs.items()
+                if tnorm not in visited_defs
+            ]
+            if not pending:
+                break
+            # Single combined scan keeps wide rooms under budget.
+            alt = "|".join(
+                re.escape(dt.term) for _, _, dt in sorted(pending, key=lambda p: len(p[2].term), reverse=True)
+            )
+            if not alt:
+                break
+            try:
+                pat = re.compile(r"\b(?:" + alt + r")\b")
+            except re.error:
+                break
+            by_term = {dt.term: (tnorm, src_id, dt) for tnorm, src_id, dt in pending}
+            hits = [by_term[m.group(0)] for m in pat.finditer(blob) if m.group(0) in by_term]
+            if not hits:
+                break
+            frontier_texts = []
+            for tnorm, src_id, dt in hits:
+                if tnorm in visited_defs:
+                    continue
+                visited_defs.add(tnorm)
+                d_txt = _norm_ws(clean(dt.verbatim or ""))
+                if not d_txt or d_txt[:70].lower() in low_ctx:
+                    continue
+                before = len(cross_doc_entries)
+                if _emit_cross(src_id, dt.page_number, "Def", f'"{dt.term}"', d_txt, dt.verbatim or ""):
+                    cross_doc_entries[before]["kind"] = "definition"
+                    cross_defs.append(dt.term)
+                    frontier_texts.append(d_txt)
+            if not frontier_texts:
+                break
+
     merged_entries = [*intra_entries, *(
         (item["kind"], f"{item['doc_id']}#{item['label']}", item["text"])
         for item in cross_doc_entries
@@ -332,7 +397,7 @@ def expand_corpus_closure(
         "entries": merged_entries,
         "hops": intra["hops"],
         "overrides": intra["overrides"],
-        "definitions": intra["definitions"],
+        "definitions": [*intra["definitions"], *cross_defs],
         "external_gaps": [
             ExternalGap(
                 ref=g.ref,

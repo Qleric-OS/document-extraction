@@ -1,10 +1,10 @@
-"""Stateless declarative SchemaSpec v1 compiler & domain-free runtime executor.
+"""Stateless declarative SchemaSpec v1/v2 compiler & domain-free runtime executor.
 
 Pure stdlib + internal qleric modules only. Zero domain vocabularies, zero
 arbitrary code execution, zero mandatory extra dependencies. Compiles portable
 JSON/dict/YAML/schema-model definitions into validated FieldSpec lists,
-auto-inferred $0 normalizers, declarative cross-field invariants, and
-coverage/reconcile policies.
+auto-inferred $0 normalizers, declarative cross-field invariants,
+pure-data derived formula fields, and coverage/reconcile policies.
 """
 from __future__ import annotations
 
@@ -15,10 +15,15 @@ from pathlib import Path
 import re
 from typing import Any
 
+from .algebra import AlgebraError as _AlgebraError
+from .algebra import collect_leaf_refs as _algebra_leaf_refs
+from .algebra import compile_expr as _compile_algebra_expr
+from .algebra import order_derived_specs as _order_derived_specs
 from .documents import Document
 from .types import validate_fields
 
-SCHEMA_VERSION = "1.0"
+SCHEMA_VERSION = "2.0"
+SUPPORTED_SCHEMA_VERSIONS = frozenset({"1.0", "2.0"})
 
 class SchemaError(ValueError):
     """Raised when a declarative schema fails structural, type, or safety checks."""
@@ -48,9 +53,12 @@ NORMALIZE_PRESETS: dict[str, str] = {
     "email": r"([A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,})",
 }
 
-_TOP_KEYS = frozenset({"schema_version", "domain_id", "description", "policy", "fields", "invariants"})
+_TOP_KEYS = frozenset({"schema_version", "domain_id", "description", "policy", "fields", "invariants",
+                       "derived_fields"})
 _POLICY_KEYS = frozenset({"coverage", "reconcile", "min_confidence", "max_cost_usd",
-                           "deep", "compact", "escalate_low", "max_workers"})
+                           "deep", "compact", "escalate_low", "max_workers",
+                           "heal", "heal_model", "max_heal_rounds", "max_heal_crops",
+                           "visual", "visual_model", "max_visual_crops"})
 _SCHEMA_ONLY_FIELD_KEYS = frozenset({"type", "values", "normalize_preset"})
 _FORBIDDEN_CODE_KEYS = frozenset({"clean", "compute", "qualify", "clean_context", "fallback"})
 _VALID_TYPES = frozenset({"string", "date", "money", "pct", "dur", "number", "id", "email", "enum", "table", "clause"})
@@ -59,6 +67,8 @@ _ORDER_INV_OPS = frozenset({"le", "lt", "ge", "gt", "eq", "ne"})
 _ALLOWED_INV_OPS = _ORDER_INV_OPS | frozenset({"sum_eq", "ratio_bound", "numeric_bound", "in_set"})
 _DOMAIN_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._\-]{0,63}$")
 _REDOS_NESTED_RE = re.compile(r"\([^()]*[+*][^()]*\)[+*]")
+_DERIVED_TYPES = frozenset({"string", "date", "money", "pct", "dur", "number"})
+_DERIVED_KEYS = frozenset({"name", "type", "expr", "unit", "currency", "scale", "tolerance", "description"})
 
 @dataclass(frozen=True)
 class CompiledSchema:
@@ -69,11 +79,13 @@ class CompiledSchema:
     invariants: tuple[tuple[Any, ...], ...]
     policy: dict[str, Any]
     schema_sha256: str
+    derived_fields: tuple[dict[str, Any], ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return {"schema_version": self.schema_version, "domain_id": self.domain_id,
                 "description": self.description, "policy": dict(self.policy),
                 "fields": [dict(f) for f in self.fields],
+                "derived_fields": [dict(f) for f in self.derived_fields],
                 "invariants": [list(inv) for inv in self.invariants], "schema_sha256": self.schema_sha256}
 
 def _check_regex_safe(pattern: Any, label: str) -> None:
@@ -105,11 +117,23 @@ def _validate_policy(raw_pol: Any) -> dict[str, Any]:
         if mc not in ("low", "high"):
             raise SchemaError(f"policy.min_confidence must be 'low' or 'high', got {mc!r}")
         out["min_confidence"] = mc
-    for bk in ("reconcile", "compact", "escalate_low"):
+    for bk in ("reconcile", "compact", "escalate_low", "heal", "visual"):
         if bk in raw_pol:
             if not isinstance(raw_pol[bk], bool):
                 raise SchemaError(f"policy.{bk} must be bool, got {raw_pol[bk]!r}")
             out[bk] = raw_pol[bk]
+    for mk in ("heal_model", "visual_model"):
+        if mk in raw_pol:
+            mv = raw_pol[mk]
+            if mv is not None and not isinstance(mv, str):
+                raise SchemaError(f"policy.{mk} must be str or None, got {mv!r}")
+            out[mk] = mv
+    for ck in ("max_heal_rounds", "max_heal_crops", "max_visual_crops"):
+        if ck in raw_pol:
+            cv = raw_pol[ck]
+            if isinstance(cv, bool) or not isinstance(cv, int) or cv < 0:
+                raise SchemaError(f"policy.{ck} must be non-negative int, got {cv!r}")
+            out[ck] = cv
     if "deep" in raw_pol:
         dv = raw_pol["deep"]
         if dv is not None and not isinstance(dv, bool):
@@ -299,8 +323,74 @@ def _compile_invariants(raw_invs: Any, auto_invs: list[tuple[Any, ...]],
             out.append(norm_inv)
     return tuple(out)
 
+def _compile_derived_fields(raw_derived: Any, seen_names: set[str]) -> tuple[dict[str, Any], ...]:
+    """Validate declarative derived formula fields into normalized pure-data specs."""
+    if raw_derived is None:
+        return ()
+    if not isinstance(raw_derived, list):
+        raise SchemaError(f"derived_fields must be a list, got {type(raw_derived).__name__}")
+    staged: list[dict[str, Any]] = []
+    for entry in raw_derived:
+        if not isinstance(entry, dict):
+            raise SchemaError(f"derived field entry must be an object, got {type(entry).__name__}")
+        bad_code = sorted(set(entry.keys()) & _FORBIDDEN_CODE_KEYS)
+        if bad_code:
+            raise SchemaError(f"declarative schemas forbid callable/code keys {bad_code}")
+        unknown = sorted(set(entry.keys()) - _DERIVED_KEYS)
+        if unknown:
+            raise SchemaError(f"derived field has unknown keys {unknown}")
+        name = entry.get("name")
+        if not isinstance(name, str) or not name.strip():
+            raise SchemaError(f"derived field requires non-empty string 'name': {entry!r}")
+        if name in seen_names:
+            raise SchemaError(f"duplicate field name {name!r}")
+        seen_names.add(name)
+        dtype = entry.get("type", "number")
+        if not isinstance(dtype, str) or dtype not in _DERIVED_TYPES:
+            raise SchemaError(f"derived field {name!r}: unsupported type {dtype!r}")
+        if "expr" not in entry:
+            raise SchemaError(f"derived field {name!r} requires pure-data 'expr'")
+        try:
+            compiled_expr = _compile_algebra_expr(entry["expr"])
+        except _AlgebraError as e:
+            raise SchemaError(f"derived field {name!r}: bad expr: {e}") from e
+        spec: dict[str, Any] = {"name": name, "type": dtype, "expr": compiled_expr}
+        if entry.get("unit") is not None:
+            if not isinstance(entry["unit"], str) or not entry["unit"].strip():
+                raise SchemaError(f"derived field {name!r}: 'unit' must be a non-empty string")
+            spec["unit"] = entry["unit"].strip()
+        if entry.get("currency") is not None:
+            if not isinstance(entry["currency"], str) or not entry["currency"].strip():
+                raise SchemaError(f"derived field {name!r}: 'currency' must be a non-empty string")
+            spec["currency"] = entry["currency"].strip().upper()
+        if entry.get("scale") is not None:
+            scale = entry["scale"]
+            if isinstance(scale, bool) or not isinstance(scale, (int, float)) or scale != scale:
+                raise SchemaError(f"derived field {name!r}: 'scale' must be numeric")
+            spec["scale"] = float(scale)
+        if entry.get("tolerance") is not None:
+            tol = entry["tolerance"]
+            if isinstance(tol, bool) or not isinstance(tol, (int, float)) or tol < 0:
+                raise SchemaError(f"derived field {name!r}: 'tolerance' must be non-negative")
+            spec["tolerance"] = float(tol)
+        if entry.get("description") is not None:
+            if not isinstance(entry["description"], str):
+                raise SchemaError(f"derived field {name!r}: 'description' must be a string")
+            spec["description"] = entry["description"]
+        staged.append(spec)
+    for spec in staged:
+        for leaf in _algebra_leaf_refs(spec["expr"]):
+            ref = leaf.get("field", leaf.get("table"))
+            if ref not in seen_names:
+                raise SchemaError(f"derived field {spec['name']!r}: unknown leaf {ref!r}")
+    try:
+        ordered = _order_derived_specs(staged)
+    except _AlgebraError as e:
+        raise SchemaError(f"derived_fields: {e}") from e
+    return tuple(ordered)
+
 def compile_schema(raw: dict[str, Any]) -> CompiledSchema:
-    """Validate and compile a pure-data SchemaSpec v1 dict into a CompiledSchema."""
+    """Validate and compile a pure-data SchemaSpec v1/v2 dict into a CompiledSchema."""
     if not isinstance(raw, dict):
         raise SchemaError(f"schema must be a JSON object/dict, got {type(raw).__name__}")
     unknown_top = sorted(set(raw.keys()) - _TOP_KEYS)
@@ -308,8 +398,8 @@ def compile_schema(raw: dict[str, Any]) -> CompiledSchema:
         raise SchemaError(f"unknown top-level schema keys: {unknown_top}")
 
     ver = str(raw.get("schema_version", SCHEMA_VERSION))
-    if ver != SCHEMA_VERSION:
-        raise SchemaError(f"unsupported schema_version {ver!r}; expected {SCHEMA_VERSION!r}")
+    if ver not in SUPPORTED_SCHEMA_VERSIONS:
+        raise SchemaError(f"unsupported schema_version {ver!r}; expected one of {sorted(SUPPORTED_SCHEMA_VERSIONS)}")
 
     domain_id = raw.get("domain_id")
     if not isinstance(domain_id, str) or not _DOMAIN_ID_RE.match(domain_id):
@@ -332,17 +422,21 @@ def compile_schema(raw: dict[str, Any]) -> CompiledSchema:
     except ValueError as e:
         raise SchemaError(str(e)) from e
 
+    derived_fields = _compile_derived_fields(raw.get("derived_fields"), seen_names)
     invariants = _compile_invariants(raw.get("invariants"), auto_invs, seen_names)
     canonical_payload = {"schema_version": ver, "domain_id": domain_id, "policy": policy,
-                         "fields": compiled_fields, "invariants": [list(inv) for inv in invariants]}
+                         "fields": compiled_fields,
+                         "derived_fields": [dict(d) for d in derived_fields],
+                         "invariants": [list(inv) for inv in invariants]}
     sha = hashlib.sha256(json.dumps(canonical_payload, sort_keys=True, ensure_ascii=True,
                                     separators=(",", ":")).encode("utf-8")).hexdigest()
 
     return CompiledSchema(schema_version=ver, domain_id=domain_id, description=desc,
-                           fields=tuple(compiled_fields), invariants=invariants, policy=policy, schema_sha256=sha)
+                           fields=tuple(compiled_fields), invariants=invariants, policy=policy, schema_sha256=sha,
+                           derived_fields=derived_fields)
 
 def _from_json_schema_model(obj: Any) -> dict[str, Any]:
-    """Adapt a Pydantic / JSON-Schema-like class or object into SchemaSpec v1."""
+    """Adapt a Pydantic / JSON-Schema-like class or object into SchemaSpec v1/v2."""
     if callable(getattr(obj, "model_json_schema", None)):
         js = obj.model_json_schema()
     else:
@@ -378,6 +472,8 @@ def _from_json_schema_model(obj: Any) -> dict[str, Any]:
         raw["policy"] = extra["policy"]
     if "invariants" in extra:
         raw["invariants"] = extra["invariants"]
+    if "derived_fields" in extra:
+        raw["derived_fields"] = extra["derived_fields"]
     return raw
 
 def load_schema(source: CompiledSchema | dict[str, Any] | str | Path | Any) -> CompiledSchema:
@@ -413,21 +509,50 @@ def load_schema(source: CompiledSchema | dict[str, Any] | str | Path | Any) -> C
         return compile_schema(_from_json_schema_model(source))
     raise SchemaError(f"unsupported schema source type {type(source).__name__}")
 
+def _inv_uses_only_base(inv: tuple[Any, ...], base_names: set[str]) -> bool:
+    op = str(inv[0])
+    if op == "sum_eq":
+        parts = inv[1]
+        if isinstance(parts, (list, tuple)) and len(parts) == 3 and str(parts[0]) == "table":
+            return parts[1] in base_names and inv[2] in base_names
+        return all(p in base_names for p in parts) and inv[2] in base_names
+    if op in ("numeric_bound", "in_set"):
+        return inv[1] in base_names
+    return inv[1] in base_names and inv[2] in base_names
+
+
 def query_schema(doc: Document, schema: CompiledSchema | dict[str, Any] | str | Path | Any,
                  pdf_data: bytes | None = None, **overrides: Any) -> dict[str, Any]:
-    """Execute extraction, invariant verification, and Decision Gates using a stateless schema."""
+    """Execute extraction, derived formulas, invariant verification, and Decision Gates."""
     from .core import query
 
     compiled = load_schema(schema)
     kwargs = dict(compiled.policy)
     kwargs.update(overrides)
-    result = query(
-        doc,
-        [dict(f) for f in compiled.fields],
-        pdf_data,
-        invariants=compiled.invariants,
-        **kwargs,
-    )
+    base_fields = [dict(f) for f in compiled.fields]
+    if not compiled.derived_fields:
+        result = query(doc, base_fields, pdf_data, invariants=compiled.invariants, **kwargs)
+    else:
+        base_names = {f["name"] for f in base_fields}
+        base_invs = tuple(inv for inv in compiled.invariants if _inv_uses_only_base(inv, base_names))
+        result = query(doc, base_fields, pdf_data, invariants=base_invs, **kwargs)
+        from .algebra import evaluate_derived_fields
+        from .verify import verify_result
+        fields_map = result.get("fields")
+        if isinstance(fields_map, dict):
+            for rec in fields_map.values():
+                if isinstance(rec, dict):
+                    rec.pop("invariant_violations", None)
+            for dname, drec in evaluate_derived_fields(
+                    list(compiled.derived_fields), fields_map).items():
+                fields_map[dname] = drec
+        # Preserve any repair_trace metadata produced during base extraction/healing.
+        meta_pre = result.get("meta") if isinstance(result.get("meta"), dict) else {}
+        heal_snap = {k: meta_pre[k] for k in ("repair_trace", "healed", "heal_crops_used", "heal_rounds_used")
+                     if k in meta_pre}
+        verify_result(result, doc, base_fields, invariants=compiled.invariants, reconcile=False)
+        if heal_snap and isinstance(result.get("meta"), dict):
+            result["meta"].update(heal_snap)
     meta = result.setdefault("meta", {})
     if isinstance(meta, dict):
         meta["schema"] = {
@@ -435,5 +560,6 @@ def query_schema(doc: Document, schema: CompiledSchema | dict[str, Any] | str | 
             "schema_version": compiled.schema_version,
             "schema_sha256": compiled.schema_sha256,
             "invariants": [list(inv) for inv in compiled.invariants],
+            "derived_fields": [d["name"] for d in compiled.derived_fields],
         }
     return result

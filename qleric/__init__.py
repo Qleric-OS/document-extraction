@@ -27,6 +27,29 @@ __all__ = [
     "verify_corpus_proof",
     "select_visual_crops",
     "extract_visual_crops",
+    "select_chart_crops",
+    "extract_chart_tables",
+    "ensure_vector_regions",
+    "chart_value_field",
+    "detect_strikethroughs",
+    "extract_vector_regions",
+    "localize_sum_eq",
+    "localize_violations",
+    "rank_suspects",
+    "heal_field_result",
+    "heal_table_prose_result",
+    "maybe_heal_result",
+    "verify_repair_trace",
+    "parse_heal_number",
+    "compile_expr",
+    "evaluate",
+    "evaluate_derived_fields",
+    "replay_derivation",
+    "resolve_as_of",
+    "diff_corpus_versions",
+    "build_temporal_index",
+    "TemporalRule",
+    "compile_from_corrections",
 ]
 
 
@@ -81,7 +104,33 @@ def __getattr__(name: str):
     if name in ("corpus_digest", "export_corpus_proof", "verify_corpus_proof"):
         from .verify import corpus_proof as _cp
         return getattr(_cp, name)
-    if name in ("select_visual_crops", "extract_visual_crops"):
+    if name in ("select_visual_crops", "extract_visual_crops", "select_chart_crops",
+                "extract_chart_tables", "ensure_vector_regions", "chart_value_field",
+                "maybe_run_chart_tables"):
         from . import visual as _vis
         return getattr(_vis, name)
+    if name in ("detect_strikethroughs", "extract_vector_regions", "vector_regions_for_page",
+                "find_struck_spans", "detect_struck_words", "is_struck", "is_underline"):
+        from .ingest import vectors as _vec
+        return getattr(_vec, name)
+    if name in ("localize_sum_eq", "localize_violations", "localize_residual",
+                "localize_violation", "localize_table_sum_eq",
+                "localize_table_prose_eq", "localize_table_prose_sum_eq",
+                "rank_suspects", "heal_field_result", "heal_invariants",
+                "heal_result", "heal_table_prose_result", "heal_tables",
+                "heal_localizations", "maybe_heal_result", "maybe_run_heal",
+                "verify_repair_trace", "parse_heal_number",
+                "parse_heal_reply", "transcription_to_number"):
+        from . import heal as _heal
+        return getattr(_heal, name)
+    if name in ("compile_expr", "evaluate", "evaluate_derived_fields", "replay_derivation"):
+        from . import algebra as _alg
+        return getattr(_alg, name)
+    if name in ("resolve_as_of", "diff_corpus_versions", "build_temporal_index",
+                "TemporalRule", "extract_validity", "normalize_as_of", "polarity"):
+        from . import temporal as _temporal
+        return getattr(_temporal, name)
+    if name == "compile_from_corrections":
+        from .compile.feedback import compile_from_corrections as _cfc
+        return _cfc
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

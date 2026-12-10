@@ -20,6 +20,22 @@ from .retrieval.context import _targeted_context
 from .span.index import SpanIndex
 from .span.scoring import score
 from .span.selection import _score_span_compiled, compile_field, find_span
+from .struck import (
+    _clean_pages_for_span,
+    _ensure_struck_spans,
+    _field_allows_struck,
+    _find_kv_clean,
+    _find_span_skip_struck,
+    _get_struck_index,
+    _get_text_index,
+    _kv_result_struck,
+    _norm_ws_lower,
+    _occurrence_struck,
+    _span_is_struck,
+    _span_occurrences,
+    _table_item_struck,
+    _tok_set,
+)
 from .tables import _table_items
 from .types import validate_fields
 
@@ -122,7 +138,24 @@ def query(doc: Document, fields: list[dict], pdf_data: bytes | None = None,
           visual: bool = False,
           visual_model: str | None = None,
           visual_fn=None,
-          max_visual_crops: int = 8) -> dict:
+          max_visual_crops: int = 8,
+          heal: bool = False,
+          heal_model: str | None = None,
+          heal_fn=None,
+          max_heal_rounds: int = 2,
+          max_heal_crops: int = 6,
+          detect_strikethroughs: bool = False,
+          include_struck: bool = False,
+          chart_tables: bool = False,
+          chart_fn=None,
+          chart_model: str | None = None,
+          max_chart_tables: int = 4,
+          corpus_graph=None,
+          doc_id: str | None = None,
+          max_reduce_turns: int = 2,
+          paragraph_radius: int = 1,
+          paragraph_extra_chars: int = 2000,
+          **kw) -> dict:
     """Run extraction. local/pii spans offline, LLM only for missing or low-confidence fields.
 
     deep=None (default) is auto: the small tier fills gaps and the big tier
@@ -141,10 +174,50 @@ def query(doc: Document, fields: list[dict], pdf_data: bytes | None = None,
         raise ValueError(f"invalid max_cost_usd {max_cost_usd!r}; expected non-negative float or None")
     deep = has_key() if deep is None else deep
     validate_fields(fields)
+    # Alias tolerance for vector/struck/chart opt-ins.
+    try:
+        if kw.get("detect_struck") or kw.get("exclude_struck") or kw.get("strikethroughs") or kw.get("detect_strike"):
+            detect_strikethroughs = True
+        if kw.get("allow_struck") or kw.get("historical_redlines") or kw.get("historical"):
+            include_struck = True
+        if kw.get("charts") or kw.get("chart") or kw.get("extract_charts") or kw.get("extract_chart_tables"):
+            chart_tables = True
+        if chart_fn is None and kw.get("chart_fn") is not None:
+            chart_fn = kw.get("chart_fn")
+        if chart_model is None and kw.get("chart_model") is not None:
+            chart_model = kw.get("chart_model")
+    except Exception:
+        pass
     from .coverage import INSPECTED_DEEP, SCREENED_DETERMINISTIC, build_initial_ledger, run_full_coverage_pass
 
     if coverage == "full" and doc.format == "PDF" and doc.__dict__.get("_lazy_pdf_bytes"):
         _materialize_lazy_pdf(doc, [p.number for p in doc.pages])
+    if detect_strikethroughs and pdf_data and doc.format == "PDF":
+        try:
+            _ensure_struck_spans(doc, pdf_data)
+        except Exception:
+            pass
+        # Spatial mapping needs block bboxes; materialize once (opt-in only).
+        try:
+            if doc.__dict__.get("_lazy_pdf_bytes"):
+                _materialize_lazy_pdf(doc, [p.number for p in doc.pages])
+        except Exception:
+            pass
+    if include_struck:
+        try:
+            doc.__dict__["_qleric_include_struck"] = True
+        except Exception:
+            pass
+    if (visual or chart_tables) and pdf_data and doc.format == "PDF":
+        try:
+            meta0 = doc.meta if isinstance(doc.meta, dict) else {}
+            if not isinstance(meta0.get("vector_regions"), list):
+                from .ingest.vectors import extract_vector_regions as _vecs0
+                regs0 = _vecs0(pdf_data, doc) or []
+                if isinstance(doc.meta, dict):
+                    doc.meta["vector_regions"] = regs0
+        except Exception:
+            pass
     ledger = build_initial_ledger(doc, mode=coverage, max_cost_usd=max_cost_usd)
 
     results: dict[str, dict] = {}
@@ -207,6 +280,11 @@ def query(doc: Document, fields: list[dict], pdf_data: bytes | None = None,
                 compact=compact,
                 reconcile=reconcile,
                 graph=g_full,
+                corpus_graph=corpus_graph if corpus_graph is not None else kw.get("corpus_graph"),
+                doc_id=doc_id if doc_id is not None else kw.get("doc_id"),
+                max_reduce_turns=kw.get("max_reduce_turns", max_reduce_turns),
+                paragraph_radius=kw.get("paragraph_radius", paragraph_radius),
+                paragraph_extra_chars=kw.get("paragraph_extra_chars", paragraph_extra_chars),
             )
     if coverage == "fast":
         # Lightweight page bookkeeping for coverage="fast" (zero extra scans)
@@ -240,6 +318,16 @@ def query(doc: Document, fields: list[dict], pdf_data: bytes | None = None,
     if visual and pdf_data and doc.format == "PDF":
         from .visual import maybe_run_visual
         maybe_run_visual(doc, fields, results, ledger, pdf_data=pdf_data, max_cost_usd=max_cost_usd, visual_model=visual_model, visual_fn=visual_fn, max_visual_crops=max_visual_crops)
+    if chart_tables and pdf_data and doc.format == "PDF":
+        try:
+            from .visual import maybe_run_chart_tables as _maybe_charts
+            chart_provs = _maybe_charts(doc, pdf_data, ledger, chart_model=chart_model, chart_fn=chart_fn,
+                                        visual_fn=visual_fn, max_chart_tables=max_chart_tables,
+                                        max_cost_usd=max_cost_usd)
+            if chart_provs:
+                results["_chart_tables"] = chart_provs
+        except Exception:
+            pass
     for f in fields:
         name = f["name"]
         r = results[name]
@@ -248,7 +336,36 @@ def query(doc: Document, fields: list[dict], pdf_data: bytes | None = None,
     results["_coverage"] = ledger
     out = finalize(doc, results, pdf_data)
     from .verify import verify_result
-    return verify_result(out, doc, fields, invariants=invariants or (), reconcile=reconcile, graph=g_full)
+    verified = verify_result(out, doc, fields, invariants=invariants or (), reconcile=reconcile, graph=g_full)
+    if heal and pdf_data and doc.format == "PDF":
+        from .heal import maybe_heal_result as _maybe_heal
+        try:
+            _maybe_heal(verified, doc, invariants or (), fields=fields, pdf_data=pdf_data, heal=True,
+                        heal_fn=heal_fn or visual_fn, heal_model=heal_model or visual_model,
+                        max_heal_rounds=max_heal_rounds, max_heal_crops=max_heal_crops,
+                        max_cost_usd=max_cost_usd, ledger=ledger)
+            meta = verified.get("meta")
+            if isinstance(meta, dict):
+                try:
+                    from . import costs as _costs
+                    meta["cost"] = _costs.total()
+                except Exception:
+                    pass
+                cov = meta.get("coverage")
+                if isinstance(cov, dict):
+                    try:
+                        cov["cost_usd"] = float(getattr(ledger, "cost_usd", cov.get("cost_usd", 0.0)) or 0.0)
+                        if getattr(ledger, "budget_exceeded", False):
+                            cov["budget_exceeded"] = True
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+    try:
+        doc.__dict__.pop("_qleric_include_struck", None)
+    except Exception:
+        pass
+    return verified
 
 
 def _materialize_lazy_pdf(doc: Document, page_numbers) -> None:
@@ -364,6 +481,96 @@ def _offline_pass(doc: Document, fields: list[dict], results: dict, *, _allow_re
             pending.append(f)
 
     _assign_spans(doc, pending, results)
+    try:
+        sidx = _get_struck_index(doc)
+        tidx = _get_text_index(doc) if sidx else ([], [])
+    except Exception:
+        sidx, tidx = {}, ([], [])
+    if sidx:
+        by_name = {f["name"]: f for f in fields}
+        for name in list(results.keys()):
+            if name.startswith("_"):
+                continue
+            r = results.get(name)
+            if not isinstance(r, dict) or not r.get("grounded"):
+                continue
+            fspec = by_name.get(name) or {}
+            if _field_allows_struck(fspec):
+                continue
+            src = str(r.get("source") or "")
+            if src == "table" and isinstance(r.get("value"), list):
+                kept = [it for it in r["value"]
+                        if isinstance(it, dict) and not _table_item_struck(it, sidx)]
+                if not kept:
+                    results.pop(name, None)
+                elif len(kept) != len(r["value"]):
+                    r["value"] = kept
+                    r["verbatim"] = kept[0].get("verbatim", r.get("verbatim"))
+                    try:
+                        r["page_number"] = int(kept[0].get("page_number", r.get("page_number")))
+                    except Exception:
+                        pass
+                    r["bboxes"] = [b for it in kept for b in (it.get("bboxes") or [])]
+                    try:
+                        nh = grounding.locate(str(r["verbatim"] or ""), doc.pages) or {}
+                        if nh.get("snippet"):
+                            r["snippet"] = nh["snippet"]
+                    except Exception:
+                        pass
+                continue
+            if src == "pii" and isinstance(r.get("matches"), list):
+                kept_m = [m for m in r["matches"]
+                          if not _span_is_struck(doc, m, struck_index=sidx, text_index=tidx)]
+                if not kept_m:
+                    results.pop(name, None)
+                elif len(kept_m) != len(r["matches"]):
+                    r["matches"] = kept_m
+                    r["value"] = f"{len(kept_m)} found"
+                    r["verbatim"] = kept_m[0]
+                    try:
+                        nh = grounding.locate(kept_m[0], doc.pages) or {}
+                        if isinstance(nh.get("page_number"), int):
+                            r["page_number"] = nh["page_number"]
+                        if nh.get("snippet"):
+                            r["snippet"] = nh["snippet"]
+                    except Exception:
+                        pass
+                continue
+            if src == "kv":
+                if _kv_result_struck(r, sidx):
+                    # Best KV sits under struck ink: retry remaining pages.
+                    repl = _find_kv_clean(doc, fspec, sidx, skip_page=r.get("page_number"))
+                    if repl is None:
+                        results.pop(name, None)
+                    else:
+                        results[name] = repl
+                continue
+            cand = r.get("verbatim")
+            spans = r.get("_spans") or r.get("spans")
+            if isinstance(spans, list) and spans:
+                kept_s = [s for s in spans
+                          if not _span_is_struck(doc, s, struck_index=sidx, text_index=tidx)]
+                if not kept_s:
+                    results.pop(name, None)
+                elif len(kept_s) != len(spans):
+                    # Keep clean lines only; re-ground first clean line.
+                    verb = kept_s[0] if len(kept_s) == 1 else " ; ".join(kept_s)
+                    r["verbatim"] = verb
+                    if "_spans" in r:
+                        r["_spans"] = kept_s
+                    if "spans" in r:
+                        r["spans"] = kept_s
+                    try:
+                        nh = grounding.locate(kept_s[0], doc.pages) or {}
+                        if isinstance(nh.get("page_number"), int):
+                            r["page_number"] = nh["page_number"]
+                    except Exception:
+                        pass
+                continue
+            if isinstance(cand, list):
+                cand = " ".join(str(x) for x in cand)
+            if _span_is_struck(doc, str(cand or ""), struck_index=sidx, text_index=tidx):
+                results.pop(name, None)
     if _allow_remat and doc.format == "PDF" and doc.__dict__.get("_lazy_pdf_bytes"):
         hit_pages = {r["page_number"] for name in offline_names for r in (results.get(name),)
                      if isinstance(r, dict) and isinstance(r.get("page_number"), int)}
@@ -410,14 +617,48 @@ def _store_local(results: dict, name: str, value: str, span: str, doc: Document,
     hit = (grounding.locate(span, doc.pages)
            or grounding.locate(span.splitlines()[0], doc.pages, context=span)
            or {})
-    results[name] = {"value": value, "verbatim": span.strip(), **hit, "grounded": True,
-                     "source": source, **extra, "confidence": confidence, "_mechanisms": mechs}
+    try:
+        sidx = _get_struck_index(doc)
+    except Exception:
+        sidx = {}
+    if sidx and isinstance(hit, dict) and isinstance(hit.get("page_number"), int):
+        try:
+            t_idx = _get_text_index(doc)
+            norm2 = _norm_ws_lower(span)
+            toks2 = _tok_set(norm2)
+            hp = int(hit.get("page_number"))
+            # If best-hit page occurrence is struck but a clean copy lives
+            # elsewhere, re-ground to the clean pages instead.
+            hit_bb = None
+            for pno_o, bb_o in _span_occurrences(norm2, t_idx[0], t_idx[1]):
+                if int(pno_o) == hp:
+                    hit_bb = bb_o
+                    break
+            if _occurrence_struck(hp, hit_bb, norm2, toks2, sidx):
+                clean_pages = _clean_pages_for_span(doc, span, struck_index=sidx, text_index=t_idx)
+                if clean_pages:
+                    by_num = {p.number: p for p in doc.pages}
+                    clean_objs = [by_num[p] for p in clean_pages if p in by_num]
+                    if clean_objs:
+                        nhit = (grounding.locate(span, clean_objs)
+                                or grounding.locate(span.splitlines()[0], clean_objs, context=span))
+                        if nhit:
+                            hit = nhit
+        except Exception:
+            pass
+    results[name] = {"value": value, "verbatim": span.strip(), **hit, "grounded": True, "source": source, **extra, "confidence": confidence, "_mechanisms": mechs}
+
 
 def _assign_spans(doc: Document, pending: list[dict], results: dict) -> None:
     """Global best-assignment: highest score claims each span first."""
     if not pending:
         return
     body = doc.body_text
+    try:
+        sidx = _get_struck_index(doc)
+        tidx = _get_text_index(doc) if sidx else ([], [])
+    except Exception:
+        sidx, tidx = {}, ([], [])
     span_index: SpanIndex | None = None
     norm_cache: dict[tuple[str, int], bool] = {}
     compiled = {f["name"]: compile_field(f) for f in pending}
@@ -428,11 +669,25 @@ def _assign_spans(doc: Document, pending: list[dict], results: dict) -> None:
         prefixes = _anchor_prefixes(f.get("anchors")) - _anchor_prefixes(f.get("anchor_exclude"))
         ranked = f.get("tie_break", "doc_order") == "anchor"  # explicit tie-break prior
         if f.get("match_first") and f.get("normalize"):
+            allows = _field_allows_struck(f)
             best = find_span(body, f.get("anchors", []), f.get("normalize"), reject=f.get("reject"))
             v0 = _normalize_span(f, best) if best else None
             if v0 is not None and not (cf["reject_re"] and cf["reject_re"].search(v0)):
-                scored.append((local.TUNE["match_first_score"], 99 if ranked else 0,
-                               100.0 if ranked else 0.0, f["name"], best, {"match_first"}, 100.0))
+                top_struck = bool(sidx and not allows and best
+                                  and _span_is_struck(doc, best, struck_index=sidx, text_index=tidx))
+                if not top_struck:
+                    scored.append((local.TUNE["match_first_score"], 99 if ranked else 0,
+                                   100.0 if ranked else 0.0, f["name"], best, {"match_first"}, 100.0))
+                    continue
+                # Struck top hit: same ranking over inplace-clean candidates.
+                try:
+                    best2 = _find_span_skip_struck(doc, body, f, sidx, tidx)
+                    v02 = _normalize_span(f, best2) if best2 else None
+                    if v02 is not None and not (cf["reject_re"] and cf["reject_re"].search(v02)):
+                        scored.append((local.TUNE["match_first_score"], 99 if ranked else 0,
+                                       100.0 if ranked else 0.0, f["name"], best2, {"match_first"}, 100.0))
+                except Exception:
+                    pass
             continue
         if span_index is None:
             span_index = SpanIndex(local.candidates(body))
@@ -458,6 +713,8 @@ def _assign_spans(doc: Document, pending: list[dict], results: dict) -> None:
             )
             if s <= thresh or (rej_span_re and rej_span_re.search(span)):
                 continue  # known trap span: skip before appending
+            if sidx and not _field_allows_struck(f) and _span_is_struck(doc, span, struck_index=sidx, text_index=tidx):
+                continue  # struck redline span: excluded unless historical query
             # Tiebreak by anchor-stem hits, then raw affinity when tie_break="anchor".
             words = _WORD5_RE.findall(span.lower()) if ranked else ()
             scored.append((s, sum(1 for w in words if w[:5] in prefixes), raw if ranked else 0.0,
@@ -621,8 +878,31 @@ def _ground_claim(doc: Document, f: dict, item: dict) -> dict | None:
                     first_hit = first_hit or ph
     if not grounded:
         return None
+    try:
+        sidx = _get_struck_index(doc)
+        tidx = _get_text_index(doc) if sidx else ([], [])
+    except Exception:
+        sidx, tidx = {}, ([], [])
+    if sidx and not _field_allows_struck(f):
+        kept = [s for s in grounded
+                if not _span_is_struck(doc, s, struck_index=sidx, text_index=tidx)]
+        if not kept:
+            return None
+        grounded = kept
+        # Re-ground first kept span to its clean pages when best hit sat on ink.
+        try:
+            clean_pages = _clean_pages_for_span(doc, grounded[0], struck_index=sidx, text_index=tidx)
+            if clean_pages:
+                by_num = {p.number: p for p in doc.pages}
+                objs = [by_num[p] for p in clean_pages if p in by_num]
+                if objs:
+                    first_hit = (grounding.locate(grounded[0], objs, exact=True, ocr_tolerant=True)
+                                 or first_hit)
+            else:
+                first_hit = grounding.locate(grounded[0], doc.pages, exact=True, ocr_tolerant=True) or first_hit
+        except Exception:
+            pass
     verbatim = grounded[0] if len(grounded) == 1 else " ; ".join(grounded)
-    value = value or verbatim
     cleaned = _normalize_claim(f, value, verbatim)
     if f.get("normalize") and f.get("value_first") and (
         cleaned is None or (f.get("reject") and _re.search(f["reject"], cleaned, _re.IGNORECASE))
@@ -875,8 +1155,11 @@ def finalize(doc: Document, results: dict, pdf_data: bytes | None) -> dict:
     grounded = sum(1 for r in results.values() if isinstance(r, dict) and r.get("grounded"))
     stats = results.pop("_retrieval", None)
     cov_ledger = results.pop("_coverage", None)
+    chart_provs = results.pop("_chart_tables", None)
     meta: dict = {"format": doc.format, "pages": len(doc.pages),
                   "grounding_rate": f"{grounded}/{len(results)}"}
+    if chart_provs:
+        meta["chart_tables"] = chart_provs
     if doc.boilerplate_lines:
         meta["boilerplate_removed"] = len(doc.boilerplate_lines)
     try:

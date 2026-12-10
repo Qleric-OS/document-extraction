@@ -148,6 +148,12 @@ def _extract_numeric(val: Any) -> float | None:
     if ck[0] == "num_unit":
         return float(ck[1][0])
     s = str(val).strip()
+    if s.startswith("(") and s.endswith(")"):
+        inner = s[1:-1].strip()
+        if inner and not inner.startswith("-"):
+            ic = _parse_comparable(inner)
+            if ic[0] in ("num", "money"):
+                return -abs(float(ic[1]))
     figs = _clause_figures(s)
     if len(figs["money"]) == 1:
         return float(next(iter(figs["money"])))

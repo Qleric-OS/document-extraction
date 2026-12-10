@@ -207,13 +207,26 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--n", type=int, default=50)
     ap.add_argument("--seed", type=int, default=7)
+    ap.add_argument("--manifest", type=str, default=None,
+                    help="Fixed aid manifest (one arXiv ID per line); defaults to evals/hrdoc50.txt when present")
+    ap.add_argument("--print-manifest", action="store_true",
+                    help="Print the evaluated aids, one per line, after the run")
     args = ap.parse_args()
 
-    jsons = _ensure_hrdoc_jsons()
-    rng = random.Random(args.seed)
-    order = list(jsons)
-    rng.shuffle(order)
+    manifest_path = Path(args.manifest) if args.manifest else Path(__file__).resolve().parent / "hrdoc50.txt"
+    pinned: list[str] | None = None
+    if manifest_path.exists():
+        pinned = [ln.strip() for ln in manifest_path.read_text().splitlines()
+                  if ln.strip() and not ln.strip().startswith("#")]
 
+    jsons = _ensure_hrdoc_jsons()
+    by_stem = {p.stem: p for p in jsons}
+    if pinned is not None:
+        order = [by_stem[a] for a in pinned if a in by_stem]
+    else:
+        rng = random.Random(args.seed)
+        order = list(jsons)
+        rng.shuffle(order)
     pdfs_dir = CACHE / "pdfs"
     teds_scores: list[tuple[float, str, int, int, int]] = []
     prec_hits = prec_tot = rec_hits = rec_tot = 0
@@ -277,6 +290,9 @@ def main() -> int:
         print(f"  worst: {aid} teds={s:.3f} pred={npred} gt={ngt} dist={dist}")
     ok = len(teds_scores) >= args.n and round(mean_teds, 4) >= 0.8075
     print("EXIT-CRITERION", "PASS" if ok else "FAIL")
+    if args.print_manifest:
+        for _, aid, _, _, _ in teds_scores:
+            print(f"MANIFEST {aid}")
     return 0 if ok else 1
 
 

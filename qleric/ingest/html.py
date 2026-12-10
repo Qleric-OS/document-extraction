@@ -27,12 +27,24 @@ _STYLE_FS_RE = re.compile(r"font-size\s*:\s*(\d+(?:\.\d+)?)\s*(pt|px)?", re.I)
 _STYLE_BOLD_RE = re.compile(r"font-weight\s*:\s*(bold|bolder|[6-9]\d\d)", re.I)
 _WS_RE = re.compile(r"[ \t\r\f\v]+")
 
+def _looks_numeric_cell(text: str) -> bool:
+    """True when a cell holds numeric data (or a currency/paren fragment), not a stub label."""
+    t = (text or "").strip()
+    if not t:
+        return False
+    return bool(
+        _NUM_DATA_RE.fullmatch(t)
+        or _CURRENCY_LEFT_RE.match(t)
+        or _PAREN_RIGHT_RE.match(t)
+    )
+
 @dataclass
 class _HtmlCell:
     text: str
     is_header: bool
     colspan: int
     rowspan: int
+    tags: tuple[str, ...] = ()
 
 @dataclass
 class _HtmlTableFrame:
@@ -42,8 +54,8 @@ class _HtmlTableFrame:
     cur_row: list[_HtmlCell] | None = None
     cur_cell: dict[str, Any] | None = None
     in_thead: bool = False
-
 class _DocHtmlParser(HTMLParser):
+
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
         self.pages: list[dict[str, Any]] = []
@@ -55,9 +67,10 @@ class _DocHtmlParser(HTMLParser):
         self._cur_block_bold = False
         self._cur_block_fs = 10.5
         self._table_stack: list[_HtmlTableFrame] = []
-
+        self._ix_stack: list[str] = []
     def _new_page(self) -> None:
-        self.pages.append({"blocks": [], "table_lines": [], "tables": [], "y": 50.0})
+        self.pages.append({"blocks": [], "table_lines": [], "tables": [], "fact_tags": [], "y": 50.0})
+
 
     def _cur_page(self) -> dict[str, Any]:
         return self.pages[-1]
@@ -116,6 +129,14 @@ class _DocHtmlParser(HTMLParser):
         if self._hidden_stack[-1]:
             if t in _SKIP_TAGS:
                 self._skip_depth += 1
+            return
+        if t.startswith("ix:"):
+            concept = (attr.get("name") or "").strip()
+            self._ix_stack.append(concept)
+            if concept and self._table_stack and self._table_stack[-1].cur_cell is not None:
+                self._table_stack[-1].cur_cell.setdefault("tags", []).append(concept)
+            parent_bold, parent_fs = self._style_stack[-1]
+            self._style_stack.append((parent_bold, parent_fs))
             return
 
         if style and _STYLE_PAGE_BREAK_RE.search(style) and not self._table_stack:
@@ -190,13 +211,18 @@ class _DocHtmlParser(HTMLParser):
 
         if t in _BLOCK_TAGS:
             self._flush_block()
-
     def handle_endtag(self, tag: str) -> None:
         t = tag.lower()
         was_hidden = self._hidden_stack.pop() if self._hidden_stack else False
         if was_hidden:
             if t in _SKIP_TAGS and self._skip_depth > 0:
                 self._skip_depth -= 1
+            return
+        if t.startswith("ix:"):
+            if self._ix_stack:
+                self._ix_stack.pop()
+            if len(self._style_stack) > 1:
+                self._style_stack.pop()
             return
         if len(self._style_stack) > 1:
             self._style_stack.pop()
@@ -210,6 +236,7 @@ class _DocHtmlParser(HTMLParser):
                     is_header=frame.cur_cell["is_header"],
                     colspan=frame.cur_cell["colspan"],
                     rowspan=frame.cur_cell["rowspan"],
+                    tags=tuple(frame.cur_cell.get("tags") or ()),
                 )
                 if frame.cur_row is not None:
                     frame.cur_row.append(cell)
@@ -245,6 +272,37 @@ class _DocHtmlParser(HTMLParser):
         if frame.has_nested or frame.role in ("presentation", "none"):
             self._flush_frame_as_blocks(frame)
             return
+        for raw in frame.rows:
+            if not raw or all(c.is_header for c in raw):
+                continue
+            # EDGAR indent pattern: empty leading <td/> cells precede the stub label.
+            stub_idx = -1
+            stub = ""
+            for i, cell in enumerate(raw):
+                t = (cell.text or "").strip()
+                if not t or _looks_numeric_cell(t):
+                    continue
+                stub_idx = i
+                stub = t
+                break
+            if stub_idx < 0:
+                continue
+            tag = ""
+            for cell in raw[stub_idx + 1:]:
+                for cand in (getattr(cell, "tags", ()) or ()):
+                    if cand:
+                        tag = cand
+                        break
+                if tag:
+                    break
+            if not tag:
+                # Stub cell itself may carry the ix tag (e.g. ix:nonNumeric label).
+                for cand in (getattr(raw[stub_idx], "tags", ()) or ()):
+                    if cand:
+                        tag = cand
+                        break
+            if tag:
+                self._cur_page().setdefault("fact_tags", []).append({"label": stub, "tag": tag})
 
         grid, row_is_hdr = _expand_html_grid(frame.rows)
         if not grid:
@@ -485,5 +543,12 @@ def parse_html(data: bytes) -> Document:
         scripts=tuple(scripts),
         cjk_share=tuple(shares),
     )
-    meta = {"ingest": prov.as_dict()}
+    fact_tags: list[dict[str, str]] = []
+    for _pg in parser.pages:
+        for _ft in (_pg.get("fact_tags") or ()):
+            if isinstance(_ft, dict) and _ft.get("label") and _ft.get("tag"):
+                fact_tags.append({"label": str(_ft["label"]), "tag": str(_ft["tag"])})
+    meta: dict[str, Any] = {"ingest": prov.as_dict()}
+    if fact_tags:
+        meta["fact_tags"] = fact_tags
     return Document(format="HTML", pages=pages, tables=tables, meta=meta)

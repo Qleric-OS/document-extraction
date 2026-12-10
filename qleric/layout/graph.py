@@ -469,6 +469,7 @@ def expand_dependency_closure(
     max_depth: int = 2,
     corpus_graph: Any = None,
     doc_id: str | None = None,
+    def_depth: int = 1,
 ) -> dict[str, Any]:
     """Expand cycle-safe depth-2 closure over incoming overrides, xrefs, and rare defined terms."""
     if corpus_graph is not None:
@@ -493,6 +494,7 @@ def expand_dependency_closure(
             already_norm_ctx=already_norm_ctx,
             query_terms=query_terms,
             max_depth=max_depth,
+            def_depth=def_depth,
         )
     if max_chars <= 80:
         return {"entries": [], "hops": [], "overrides": [], "definitions": [], "external_gaps": list(graph.external_gaps)}
@@ -618,33 +620,48 @@ def expand_dependency_closure(
             if node is not None:
                 _try_add_node(node, "Override", "override")
 
-    # Priority 4: Rare Defined Terms cited in seed + override texts (capped at max_def_chars)
+    # Priority 4: Rare Defined Terms cited in seed + override texts (capped at max_def_chars).
+    # def_depth=1 keeps the legacy single-level pull; deeper levels recursively
+    # unroll terms cited inside pulled definitions (cycle-safe via visited set).
     def_cap = max_def_chars if max_def_chars is not None else max(200, max_chars // 3)
     def_cap = min(def_cap, max(0, max_chars - used_chars))
     if graph.definitions and def_cap >= 60 and pulled_texts:
-        search_blob = "\n".join(pulled_texts)
+        rare_terms = [
+            (tnorm, dt)
+            for tnorm, dt in graph.definitions.items()
+            if not (graph.total_sections >= 8 and dt.doc_freq / max(graph.total_sections, 1) > 0.25)
+        ]
+        visited_terms: set[str] = set()
+        frontier_blob = "\n".join(pulled_texts)
         used_def_chars = 0
-        for tnorm, dt in graph.definitions.items():
-            if graph.total_sections >= 8 and dt.doc_freq / max(graph.total_sections, 1) > 0.25:
-                continue
-            if not re.search(r"\b" + re.escape(dt.term) + r"\b", search_blob):
-                continue
-            d_txt = _norm_ws(clean(dt.verbatim))
-            if not d_txt or d_txt[:70].lower() in low_ctx:
-                continue
-            entry = f'[Page {dt.page_number} Def "{dt.term}"] {d_txt}'
-            rem = min(def_cap - used_def_chars, max_chars - used_chars)
-            if rem < 60:
+        for _level in range(max(1, int(def_depth))):
+            next_texts: list[str] = []
+            for tnorm, dt in rare_terms:
+                if tnorm in visited_terms:
+                    continue
+                if not re.search(r"\b" + re.escape(dt.term) + r"\b", frontier_blob):
+                    continue
+                visited_terms.add(tnorm)
+                d_txt = _norm_ws(clean(dt.verbatim))
+                if not d_txt or d_txt[:70].lower() in low_ctx:
+                    continue
+                entry = f'[Page {dt.page_number} Def "{dt.term}"] {d_txt}'
+                rem = min(def_cap - used_def_chars, max_chars - used_chars)
+                if rem < 60:
+                    break
+                if len(entry) > rem:
+                    entry = entry[:rem].rsplit(" ", 1)[0].strip()
+                if len(entry) < 40:
+                    continue
+                entries.append(("definition", dt.term, entry))
+                defs_used.append(dt.term)
+                low_ctx += "\n" + d_txt.lower()
+                used_def_chars += len(entry)
+                used_chars += len(entry)
+                next_texts.append(d_txt)
+            if not next_texts or (max_chars - used_chars) < 60:
                 break
-            if len(entry) > rem:
-                entry = entry[:rem].rsplit(" ", 1)[0].strip()
-            if len(entry) < 40:
-                continue
-            entries.append(("definition", dt.term, entry))
-            defs_used.append(dt.term)
-            low_ctx += "\n" + d_txt.lower()
-            used_def_chars += len(entry)
-            used_chars += len(entry)
+            frontier_blob = "\n".join(next_texts)
 
     return {
         "entries": entries,

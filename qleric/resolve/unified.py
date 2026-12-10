@@ -125,6 +125,8 @@ def _resolve_unified(
             coverage=coverage,
             reconcile=reconcile,
             max_cost_usd=max_cost_usd,
+            corpus_graph=corpus_graph,
+            doc_id=did,
         )
         doc_covs[did] = res.get("meta", {}).get("coverage")
         got = (res["fields"] or {}).get(field["name"]) or {}
@@ -208,6 +210,7 @@ def _resolve_unified(
                 att_res = query(
                     att_doc, qfields, None, deep=deep,
                     coverage=coverage, reconcile=reconcile, max_cost_usd=max_cost_usd,
+                    corpus_graph=corpus_graph, doc_id=tgt_id,
                 )
                 doc_covs[tgt_id] = att_res.get("meta", {}).get("coverage")
                 att_got = (att_res["fields"] or {}).get(field["name"]) or {}

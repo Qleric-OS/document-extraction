@@ -58,6 +58,25 @@ def _normalize_docs(
             raise ValueError("corpus proof expects {doc_id: Document} or [(doc_id, Document[, role]), ...]")
     return out
 
+def _collect_chart_tables(entries: Sequence[tuple[str, Any, str, bool]]) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for did, doc, _role, _ in entries:
+        try:
+            meta = getattr(doc, "meta", None)
+            charts = meta.get("chart_tables") if isinstance(meta, dict) else None
+        except Exception:
+            continue
+        if not isinstance(charts, (list, tuple)):
+            continue
+        for entry in charts:
+            if not isinstance(entry, dict):
+                continue
+            rec = dict(entry)
+            rec.setdefault("doc_id", str(did))
+            out.append(rec)
+    return out
+
+
 
 def _check_doc_coverage(cov: dict | None, doc: Document, doc_id: str) -> tuple[bool, bool, list[str]]:
     if not isinstance(cov, dict):
@@ -280,6 +299,8 @@ def export_corpus_proof(
             "contradiction", "conflict", "abstain_kind", "chain", "superseded",
             "alternatives", "override_edges", "invariant_violations",
             "crop_bbox", "crop_sha256", "crop_dpi", "verbatim_caption",
+            "healed", "heal_literal", "before_value",
+            "derived", "derivation", "depends_on", "unit", "currency",
         ):
             if rec.get(opt_k) not in (None, [], False, {}):
                 f_entry[opt_k] = _json_safe(rec[opt_k])
@@ -308,6 +329,9 @@ def export_corpus_proof(
             "drift_count": tables_reconciliation.get("drift_count", 0),
             "baseline_mismatch_count": tables_reconciliation.get("baseline_mismatch_count", 0),
             "items": list(tables_reconciliation.get("items") or []),
+            "alias_map": dict(tables_reconciliation.get("alias_map") or {}),
+            "aligned_count": int(tables_reconciliation.get("aligned_count", 0) or 0),
+            "alignment_evidence": dict(tables_reconciliation.get("alignment_evidence") or {}),
         })
 
     ser_tp_rules = [_serialize_invariant(r) for r in table_prose_rules if _serialize_invariant(r) is not None]
@@ -325,6 +349,19 @@ def export_corpus_proof(
     else:
         corpus_dec = VERIFIED_FAST
 
+    repair_trace: list = []
+    healed_flag = False
+    if isinstance(tables_reconciliation, dict):
+        rt = tables_reconciliation.get("repair_trace")
+        if isinstance(rt, list):
+            repair_trace = list(rt)
+        healed_flag = bool(tables_reconciliation.get("healed"))
+    for rec in (fields or {}).values():
+        if isinstance(rec, dict) and isinstance(rec.get("repair_trace"), list):
+            repair_trace.extend(rec["repair_trace"])
+        if isinstance(rec, dict) and rec.get("healed"):
+            healed_flag = True
+
     return {
         "version": "2.0",
         "corpus_sha256": c_sha,
@@ -340,4 +377,7 @@ def export_corpus_proof(
         "fields": fields_out,
         "tables_reconciliation": tables_snap,
         "table_prose_rules": ser_tp_rules,
+        "repair_trace": _json_safe(repair_trace),
+        "healed": bool(healed_flag),
+        "chart_tables": _json_safe(_collect_chart_tables(entries)),
     }

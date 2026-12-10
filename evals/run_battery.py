@@ -1,6 +1,6 @@
 """v2.0 standing battery (§7.4): canonical $0 regression gates.
 
-Runs the 20 standing suites sequentially and exits 0 iff every floor holds
+Runs the standing suites sequentially and exits 0 iff every floor holds
 (floors indexed in evals/README.md). eval_reading.py runs standalone-first:
 it measures XY-Cut/IR latency and must be timed uncontended. Priced suites
 (eval_leg24 --priced, eval_leg25 --real-filings/--ocr) stay standalone.
@@ -40,6 +40,11 @@ SUITES: list[tuple[str, list[list[str]], str]] = [
     ("eval_leg21", [["evals/eval_leg21.py"]], "F1=1.00 <2ms fg=0"),
     ("eval_leg22", [["evals/eval_leg22.py"]], "FIN 40/40 fg=0"),
     ("eval_leg23", [["evals/eval_leg23.py"]], "30+36 <1ms $0"),
+    ("eval_leg26", [["evals/eval_leg26.py"]], "repair>=0.85 false=0 proof=40/40"),
+    ("eval_leg27", [["evals/eval_leg27.py"]], "acc>=0.90 replay=70/70 <2ms"),
+    ("eval_leg28", [["evals/eval_leg28.py"]], "box>=0.90 strike>=0.95 chart>=0.85 sha=1"),
+    ("eval_leg29", [["evals/eval_leg29.py"]], "bitemp>=0.95 snap=1 def>=0.95 diff>=0.92 fg=0"),
+    ("eval_leg30", [["evals/eval_leg30.py"]], "aliasF1=1 drift=3/3 proof=16/16 lift>=.15 rec=1 fg=0"),
 ]
 
 TIMEOUT_S = 600

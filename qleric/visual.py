@@ -13,9 +13,8 @@ import re
 from typing import Any, Callable, Sequence
 
 from . import grounding, lm
-from .documents import Document, Page
+from .documents import Document, Page, Table
 from .ingest.images import crop_page_region
-
 _MIN_PX = 36
 _MIN_PT = 24.0
 _MAX_ASPECT = 14.0
@@ -36,6 +35,17 @@ _VISUAL_SYSTEM = (
     "If a labeled chart bar/segment number is shown, copy the exact number/label shown. "
     "Never guess; return null if the crop does not clearly show the field."
 )
+
+_CHART_SYSTEM = (
+    "Transcribe ONLY the chart visible inside this tightly cropped document image "
+    "into a structured table. Return JSON: {\"table\": {\"headers\": [\"<col>\"], "
+    "\"rows\": [[\"<cell>\"]]}}. Copy axis labels and bar/point numbers exactly as "
+    "printed. Never guess; return {\"table\": null} when no chart is visible."
+)
+
+_CHART_KWS = frozenset({"chart", "graph", "bar", "plot", "trend", "series", "axis"})
+_CHECK_KWS = frozenset({"check", "box", "tick", "mark", "elect"})
+_SIGN_KWS = frozenset({"sign", "signature", "signed", "sig"})
 
 
 def _field_keywords(fields: Sequence[dict[str, Any]]) -> set[str]:
@@ -95,6 +105,50 @@ def _bbox_key(page_num: int, bbox: Sequence[float]) -> tuple[int, int, int, int,
     )
 
 
+def _vector_regions_from_meta(doc: Document) -> list[dict[str, Any]]:
+    meta = doc.meta if isinstance(doc.meta, dict) else {}
+    regs = meta.get("vector_regions")
+    if regs is None:
+        maybe = meta.get("vectors")
+        regs = maybe.get("regions") if isinstance(maybe, dict) else maybe
+    if not isinstance(regs, (list, tuple)):
+        return []
+    return [r for r in regs if isinstance(r, dict)]
+
+
+def _pad_vector_bbox(bbox: Sequence[float], kind: str) -> list[float]:
+    try:
+        x0, y0, x1, y1 = (float(v) for v in bbox)
+    except Exception:
+        return [float(v) for v in bbox]
+    if kind == "checkbox":
+        return [max(0.0, x0 - 12.0), max(0.0, y0 - 12.0), x1 + 12.0, y1 + 12.0]
+    if kind == "signature":
+        return [max(0.0, x0 - 8.0), max(0.0, y0 - 16.0), x1 + 8.0, y1 + 16.0]
+    return [x0, y0, x1, y1]
+
+
+def ensure_vector_regions(doc: Document, pdf_data: bytes | None) -> list[dict[str, Any]]:
+    """Populate doc.meta vector regions on demand (lazy, capped, no fitz at import)."""
+    have = _vector_regions_from_meta(doc)
+    if have or not pdf_data or getattr(doc, "format", "") != "PDF":
+        return have
+    try:
+        from .ingest.vectors import extract_vector_regions as _vecs
+    except Exception:
+        return []
+    try:
+        regs = _vecs(pdf_data, doc) or []
+    except Exception:
+        return []
+    try:
+        if isinstance(doc.meta, dict):
+            doc.meta["vector_regions"] = regs
+    except Exception:
+        pass
+    return regs
+
+
 def select_visual_crops(
     doc: Document,
     fields: Sequence[dict[str, Any]],
@@ -105,7 +159,8 @@ def select_visual_crops(
     meta = doc.meta if isinstance(doc.meta, dict) else {}
     ingest = meta.get("ingest") if isinstance(meta.get("ingest"), dict) else {}
     imgs_meta = ingest.get("images") or ()
-    if not imgs_meta:
+    vec_regions = _vector_regions_from_meta(doc)
+    if not imgs_meta and not vec_regions:
         return []
 
     pages_by_num = {p.number: p for p in doc.pages}
@@ -168,6 +223,67 @@ def select_visual_crops(
                     "score": score,
                 })
 
+    for reg in vec_regions:
+        try:
+            page_idx = int(reg.get("page_number") or 0)
+        except Exception:
+            continue
+        pg = pages_by_num.get(page_idx)
+        if pg is None:
+            continue
+        raw_box = reg.get("bbox")
+        if not isinstance(raw_box, (list, tuple)) or len(raw_box) != 4:
+            continue
+        kind = str(reg.get("kind") or "vector").lower()
+        if kind not in ("checkbox", "signature", "chart", "vector"):
+            kind = "vector"
+        try:
+            rx0, ry0, rx1, ry1 = (float(v) for v in raw_box)
+        except Exception:
+            continue
+        rw, rh = rx1 - rx0, ry1 - ry0
+        if kind == "checkbox":
+            if rw < 5.0 or rh < 5.0 or rw > 60.0 or rh > 60.0:
+                continue
+        elif kind == "signature":
+            if rw < 40.0 or rh < 0.5 or rh > 30.0:
+                continue
+        else:
+            if rw < 20.0 or rh < 20.0:
+                continue
+            aspect = rw / rh if rh > 0 else 99.0
+            if aspect > _MAX_ASPECT or aspect < (1.0 / _MAX_ASPECT):
+                continue
+        if ((rw * rh) / (612.0 * 792.0)) > _MAX_PAGE_AREA_RATIO and rw >= 480.0 and rh >= 620.0:
+            continue
+        padded = _pad_vector_bbox([rx0, ry0, rx1, ry1], kind)
+        bk = _bbox_key(page_idx, padded)
+        if bk in seen_boxes:
+            continue
+        seen_boxes.add(bk)
+        page_text_low = (pg.text or "").lower()
+        caption = _adjacent_caption(pg, padded)
+        ctx_blob = (caption.lower() + " " + page_text_low[:800]) if caption else page_text_low[:800]
+        score = sum(2 if tok in (caption.lower() if caption else "") else 1 for tok in kws if tok in ctx_blob)
+        if pg.sparse or len((pg.text or "").strip()) < 30:
+            score += 1
+        if kind == "checkbox" and (kws & _CHECK_KWS):
+            score += 2
+        elif kind == "signature" and (kws & _SIGN_KWS):
+            score += 2
+        elif kind == "chart" and (kws & _CHART_KWS):
+            score += 2
+        selected.append({
+            "page_number": page_idx,
+            "bbox": [round(float(v), 2) for v in padded],
+            "width": max(8, int(rw * 2)),
+            "height": max(8, int(rh * 2)),
+            "caption": caption,
+            "score": score,
+            "kind": kind,
+            "source": "vector",
+        })
+
     selected.sort(key=lambda it: (-it["score"], it["page_number"], it["bbox"][1], it["bbox"][0]))
     return selected[:max(0, int(max_crops))]
 
@@ -208,6 +324,10 @@ def extract_visual_crops(
     """Extract missing visual fields from tight PDF crops. Returns (fields, inspected_pages, budget_hit)."""
     if not fields or not pdf_data:
         return {}, set(), False
+    try:
+        ensure_vector_regions(doc, pdf_data)
+    except Exception:
+        pass
 
     crops = select_visual_crops(doc, fields, max_crops=max_crops)
     if not crops:
@@ -295,6 +415,226 @@ def extract_visual_crops(
         if page_done_counts.get(pno, 0) >= tot or (all_resolved and page_done_counts.get(pno, 0) >= 1)
     }
     return extracted, inspected_pages, budget_hit
+
+
+def select_chart_crops(doc: Document, *, max_charts: int = 4) -> list[dict[str, Any]]:
+    """Pick chart-like crops: vector chart clusters plus large captioned image crops."""
+    meta = doc.meta if isinstance(doc.meta, dict) else {}
+    pages_by_num = {p.number: p for p in doc.pages}
+    out: list[dict[str, Any]] = []
+    seen: set[tuple[int, int, int, int, int]] = set()
+    for reg in _vector_regions_from_meta(doc):
+        if str(reg.get("kind") or "").lower() != "chart":
+            continue
+        try:
+            pno = int(reg.get("page_number") or 0)
+        except Exception:
+            continue
+        pg = pages_by_num.get(pno)
+        if pg is None:
+            continue
+        box = reg.get("bbox")
+        if not isinstance(box, (list, tuple)) or len(box) != 4:
+            continue
+        try:
+            x0, y0, x1, y1 = (float(v) for v in box)
+        except Exception:
+            continue
+        if x1 - x0 < 20.0 or y1 - y0 < 20.0:
+            continue
+        bk = _bbox_key(pno, box)
+        if bk in seen:
+            continue
+        seen.add(bk)
+        cap = _adjacent_caption(pg, box)
+        out.append({"page_number": pno, "bbox": [round(x0, 2), round(y0, 2), round(x1, 2), round(y1, 2)],
+                    "caption": cap, "kind": "chart", "source": "vector"})
+    # Raster fallback: large image crops whose nearby text names a chart-like figure.
+    ingest = meta.get("ingest") if isinstance(meta.get("ingest"), dict) else {}
+    imgs_meta = ingest.get("images") or ()
+    for page_idx, p_img in enumerate(imgs_meta, start=1):
+        if not isinstance(p_img, dict):
+            continue
+        pg = pages_by_num.get(page_idx)
+        if pg is None:
+            continue
+        page_low = (pg.text or "").lower()
+        for pl in p_img.get("images") or ():
+            if not isinstance(pl, dict) or pl.get("icon", False):
+                continue
+            if int(pl.get("width") or 0) < 120 or int(pl.get("height") or 0) < 90:
+                continue
+            boxes = pl.get("bboxes") or ([pl["bbox"]] if pl.get("bbox") else [])
+            for raw_box in boxes:
+                if not isinstance(raw_box, (list, tuple)) or len(raw_box) != 4:
+                    continue
+                try:
+                    x0, y0, x1, y1 = (float(v) for v in raw_box)
+                except Exception:
+                    continue
+                if x1 - x0 < 60.0 or y1 - y0 < 45.0:
+                    continue
+                bk = _bbox_key(page_idx, raw_box)
+                if bk in seen:
+                    continue
+                cap = _adjacent_caption(pg, raw_box)
+                blob = ((cap + " " + page_low[:800]).lower() if cap else page_low[:800])
+                if not any(tok in blob for tok in _CHART_KWS):
+                    continue
+                seen.add(bk)
+                out.append({"page_number": page_idx, "bbox": [round(x0, 2), round(y0, 2), round(x1, 2), round(y1, 2)],
+                            "caption": cap, "kind": "chart", "source": "image"})
+    out.sort(key=lambda it: (it["page_number"], it["bbox"][1], it["bbox"][0]))
+    return out[:max(0, int(max_charts))]
+
+
+def _clean_chart_table(raw: Any) -> tuple[list[str], list[list[str]]] | None:
+    if not isinstance(raw, dict):
+        return None
+    node = raw.get("table", raw)
+    if node is None:
+        return None
+    if isinstance(node, dict) and isinstance(node.get("tables"), list) and node.get("tables"):
+        node = node["tables"][0]
+    if not isinstance(node, dict):
+        return None
+    headers = node.get("headers")
+    rows = node.get("rows")
+    if not isinstance(headers, list) or not isinstance(rows, list) or not headers or not rows:
+        return None
+    clean_h = [str(h).strip()[:120] for h in headers[:20]]
+    if not all(clean_h) or len(clean_h) < 1:
+        return None
+    clean_rows: list[list[str]] = []
+    for r in rows[:60]:
+        if not isinstance(r, list):
+            continue
+        cells = [str(c).strip()[:200] for c in r[:20]]
+        if len(cells) < len(clean_h):
+            cells += [""] * (len(clean_h) - len(cells))
+        clean_rows.append(cells[:len(clean_h)])
+    if not clean_rows:
+        return None
+    return clean_h, clean_rows
+
+
+def extract_chart_tables(
+    doc: Document,
+    pdf_data: bytes,
+    *,
+    model: str | None = None,
+    chart_fn: Callable[..., dict[str, Any]] | None = None,
+    visual_fn: Callable[..., dict[str, Any]] | None = None,
+    max_charts: int = 4,
+    dpi: int = 150,
+    pad: float = 8.0,
+    detail: str = "high",
+    max_cost_usd: float | None = None,
+    tracker=None,
+) -> tuple[list[Table], list[dict[str, Any]], set[int], bool]:
+    """Transcribe chart crops into structured Tables bound to chart_crop_sha256."""
+    if not pdf_data:
+        return [], [], set(), False
+    try:
+        ensure_vector_regions(doc, pdf_data)
+    except Exception:
+        pass
+    crops = select_chart_crops(doc, max_charts=max_charts)
+    if not crops:
+        return [], [], set(), False
+    call_fn = chart_fn or visual_fn or (
+        lambda sys_p, usr_p, imgs, hint: lm.chat_vision(
+            sys_p, usr_p, imgs, hint, model=model, detail=detail
+        )
+    )
+    tables: list[Table] = []
+    provs: list[dict[str, Any]] = []
+    inspected: set[int] = set()
+    budget_hit = False
+    for crop in crops:
+        if max_cost_usd is not None and tracker is not None and tracker.cost_usd >= max_cost_usd:
+            budget_hit = True
+            break
+        pno = int(crop["page_number"])
+        try:
+            png_bytes, crop_bbox, crop_sha = crop_page_region(pdf_data, pno, crop["bbox"], pad=pad, dpi=dpi)
+        except Exception:
+            continue
+        cap = crop.get("caption") or ""
+        user_msg = "Transcribe the chart in this crop into headers + rows."
+        if cap:
+            user_msg += f"\n\nADJACENT DOCUMENT CAPTION:\n{cap}"
+        schema_hint = json.dumps({"table": {"headers": ["<col>"], "rows": [["<cell>"]]}})
+        try:
+            raw_out = call_fn(_CHART_SYSTEM, user_msg, [png_bytes], schema_hint)
+        except Exception:
+            continue
+        inspected.add(pno)
+        parsed = _clean_chart_table(raw_out)
+        if parsed is None:
+            continue
+        headers, rows = parsed
+        tables.append(Table(page_number=pno, headers=headers, rows=rows, cells=[], header_cells=[]))
+        provs.append({"page_number": pno, "crop_bbox": list(crop_bbox), "chart_crop_sha256": crop_sha,
+                      "crop_sha256": crop_sha, "crop_dpi": int(dpi), "caption": cap,
+                      "verbatim_caption": cap, "headers": headers, "rows": rows,
+                      "kind": "chart", "source": "chart-crop"})
+    return tables, provs, inspected, budget_hit
+
+
+def chart_value_field(name: str, value: Any, prov: dict[str, Any]) -> dict[str, Any]:
+    """Wrap one chart series value as a crop-bound field for invariant checks."""
+    cap = str(prov.get("caption") or prov.get("verbatim_caption") or "")
+    sha = str(prov.get("chart_crop_sha256") or prov.get("crop_sha256") or "")
+    cbox = list(prov.get("crop_bbox") or [])
+    return {"value": str(value).strip(), "verbatim": cap if cap else None, "verbatim_caption": cap,
+            "page_number": int(prov.get("page_number") or 1), "grounded": True, "source": "vlm-crop",
+            "confidence": "high", "bbox": [cbox] if len(cbox) == 4 else [], "crop_bbox": cbox,
+            "crop_sha256": sha, "crop_dpi": int(prov.get("crop_dpi") or 150)}
+
+
+def maybe_run_chart_tables(doc, pdf_data, ledger, *, chart_model=None, chart_fn=None,
+                           visual_fn=None, max_chart_tables=4, max_cost_usd=None) -> list[dict[str, Any]]:
+    """Opt-in chart-to-table pass. Appends Tables to doc and logs crop provenance."""
+    from .coverage import INSPECTED_DEEP
+    from .lm import has_key
+    if chart_fn is None and visual_fn is None and not has_key():
+        return []
+    if not pdf_data or getattr(doc, "format", "") != "PDF":
+        return []
+    from . import costs as _costs
+    rem = (max(0.0, float(max_cost_usd) - float(getattr(ledger, "cost_usd", 0.0) or 0.0))
+           if max_cost_usd is not None else None)
+    with _costs.track_costs() as tr:
+        tables, provs, insp, hit = extract_chart_tables(
+            doc, pdf_data, model=chart_model, chart_fn=chart_fn, visual_fn=visual_fn,
+            max_charts=max_chart_tables, max_cost_usd=rem, tracker=tr)
+    try:
+        snap = tr.snapshot()
+        ledger.cost_usd = round(float(getattr(ledger, "cost_usd", 0.0) or 0.0) + float(snap.get("cost_usd", 0.0)), 6)
+        if hit:
+            ledger.budget_exceeded = True
+    except Exception:
+        pass
+    if tables:
+        try:
+            doc.tables.extend(tables)
+        except Exception:
+            pass
+        try:
+            if isinstance(doc.meta, dict):
+                have = doc.meta.get("chart_tables")
+                doc.meta["chart_tables"] = ([*have, *provs] if isinstance(have, list) else list(provs))
+        except Exception:
+            pass
+    if insp:
+        try:
+            ledger.uninspected_visual_pages = [p for p in ledger.uninspected_visual_pages if p not in insp]
+            ledger.mark_pages(sorted(insp), INSPECTED_DEEP)
+        except Exception:
+            pass
+    return provs
+
 
 def maybe_run_visual(doc, fields, results, ledger, *, pdf_data, max_cost_usd,
                      visual_model=None, visual_fn=None, max_visual_crops=8) -> None:

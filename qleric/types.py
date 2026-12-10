@@ -156,27 +156,28 @@ class KvSpec(_BaseSpec, total=False):
 FieldSpec = LocalSpanSpec | SectionSpec | TableSpec | PiiSpec | LlmSpec | KvSpec
 
 COMMON_KEYS = frozenset({"name", "strategy", "hint"})
+STRUCK_KEYS = frozenset({"include_struck", "include_struck_text", "allow_struck",
+                         "historical_redlines", "historical", "redline_history", "struck"})
 RETRIEVE_BASE = frozenset({"retrieve", "clean_context"})
 NORM_KEYS = frozenset({"normalize", "normalize_alt", "strip", "clean"})
-
-LOCAL_SPAN_KEYS = COMMON_KEYS | RETRIEVE_BASE | NORM_KEYS | frozenset({
+LOCAL_SPAN_KEYS = COMMON_KEYS | STRUCK_KEYS | RETRIEVE_BASE | NORM_KEYS | frozenset({
     "anchors", "match_first", "value_first", "share_value",
     "reject", "reject_span", "headings", "couple", "demote",
     "resolve", "tie_break", "anchor_exclude", "compute",
     "nullable", "escalate_miss", "context_budget",
 })
-SECTION_KEYS = COMMON_KEYS | RETRIEVE_BASE | NORM_KEYS | frozenset({
+SECTION_KEYS = COMMON_KEYS | STRUCK_KEYS | RETRIEVE_BASE | NORM_KEYS | frozenset({
     "section", "anchors", "threshold", "member", "heading",
     "exclude", "qualify", "reassemble", "fallback", "compute",
 })
-TABLE_KEYS = COMMON_KEYS | frozenset({"columns", "label_columns", "series", "footer_re", "all_columns"})
-PII_KEYS = COMMON_KEYS | frozenset({"pattern", "exclude_fields"})
-LLM_KEYS = COMMON_KEYS | RETRIEVE_BASE | NORM_KEYS | frozenset({
+TABLE_KEYS = COMMON_KEYS | STRUCK_KEYS | frozenset({"columns", "label_columns", "series", "footer_re", "all_columns"})
+PII_KEYS = COMMON_KEYS | STRUCK_KEYS | frozenset({"pattern", "exclude_fields"})
+LLM_KEYS = COMMON_KEYS | STRUCK_KEYS | RETRIEVE_BASE | NORM_KEYS | frozenset({
     "escalate", "escalate_min_score", "radius", "overlap", "nopick", "prefer_figures",
     "substance_key", "picks", "multi", "spans", "nullable",
     "context_budget",
 })
-KV_KEYS = COMMON_KEYS | RETRIEVE_BASE | NORM_KEYS | frozenset({
+KV_KEYS = COMMON_KEYS | STRUCK_KEYS | RETRIEVE_BASE | NORM_KEYS | frozenset({
     "anchors", "directions", "max_dx", "max_dy", "y_tol", "x_tol",
     "multiline", "max_lines", "pages", "reject",
     "nullable", "escalate_miss", "context_budget",
